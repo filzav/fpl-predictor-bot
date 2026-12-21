@@ -1,0 +1,17 @@
+{
+  "name": "fpl-predictor-bot",
+  "version": "1.0.0",
+  "description": "Telegram Bot untuk prediksi pemain FPL mingguan, rekomendasi transfer (jual/beli), optimasi formasi, dan strategi chips/power-up berbasis Official FPL API.",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "preview": "node src/preview.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "grammy": "^1.35.0"
+  }
+}
