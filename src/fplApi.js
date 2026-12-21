@@ -60,6 +60,31 @@ export async function getManagerPicks(teamId, eventId) {
 }
 
 /**
+ * Optional authenticated endpoint: returns live upcoming GW squad (including pending transfers & Wildcard).
+ * Requires FPL_COOKIE in environment (e.g. "pl_profile=...; sessionid=...").
+ */
+export async function getMyTeamLive(teamId, cookie = process.env.FPL_COOKIE) {
+  if (!cookie || !cookie.trim()) return null;
+
+  const url = `${BASE_URL}/my-team/${teamId}/`;
+  const response = await fetch(url, {
+    headers: {
+      ...DEFAULT_HEADERS,
+      Cookie: cookie.trim(),
+    },
+  });
+
+  if (response.status === 401 || response.status === 403 || response.status === 404) {
+    return null;
+  }
+  if (!response.ok) {
+    return null;
+  }
+
+  return response.json();
+}
+
+/**
  * Determine:
  * - targetGw: the upcoming GW we want to predict & optimize for
  * - picksGw: the most recent GW with available picks (current or last finished)
@@ -87,10 +112,31 @@ export function resolveGameweeks(events) {
  */
 export async function getLatestManagerSquad(teamId, events) {
   const { picksGw, targetGw, targetEvent } = resolveGameweeks(events);
-  const [entry, history] = await Promise.all([
+  const [entry, history, liveMyTeam] = await Promise.all([
     getManagerEntry(teamId),
     getManagerHistory(teamId),
+    getMyTeamLive(teamId).catch(() => null),
   ]);
+
+  if (liveMyTeam && Array.isArray(liveMyTeam.picks) && liveMyTeam.picks.length === 15) {
+    return {
+      entry,
+      history,
+      picksData: {
+        picks: liveMyTeam.picks,
+        entry_history: {
+          bank: liveMyTeam.transfers?.bank ?? entry.last_deadline_bank ?? 0,
+          value: liveMyTeam.transfers?.value ?? entry.last_deadline_value ?? 1000,
+        },
+        active_chip: liveMyTeam.chips?.find((c) => c.status_for_entry === 'active')?.name || null,
+      },
+      liveTransfers: liveMyTeam.transfers || null,
+      picksGw: targetGw,
+      source: 'live',
+      targetGw,
+      targetEvent,
+    };
+  }
 
   let picksData = null;
   let usedGw = entry.current_event || picksGw;
@@ -113,7 +159,9 @@ export async function getLatestManagerSquad(teamId, events) {
     entry,
     history,
     picksData,
+    liveTransfers: null,
     picksGw: usedGw,
+    source: 'public',
     targetGw,
     targetEvent,
   };

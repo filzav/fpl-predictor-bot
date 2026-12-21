@@ -8,8 +8,10 @@ Gratis 100% — tanpa API key AI berbayar!
 
 - **Prediksi Pemain Mingguan (`/gw`, `/top [GKP|DEF|MID|FWD]`)**: Skor `xP` (Expected Points) berdasarkan form, xG/xA per 90, clean sheet probability, tingkat kesulitan lawan (FDR), Home/Away, menit main (nailedness), status cedera, serta deteksi otomatis **Double GW (DGW)** & **Blank GW (BGW)**.
 - **Analisis Detail Pemain (`/player <nama>`)**: Proyeksi GW ini + 3 GW ke depan, jadwal 5 GW mendatang, xGI/90, ICT, dan verdict (Buy / Hold / Captain / Sell).
+- **Compare 2 Pemain (`/compare <A> vs <B>`)**: Perbandingan head-to-head `xP`, `xP 3GW`, form, `xGI/90`, value, jadwal 3 GW, dan kesimpulan siapa yang lebih unggul.
 - **Captain & Differentials (`/captain`, `/diff`)**: Pilihan kapten paling aman, kapten differential, dan pemain ownership < 10%.
 - **Analisis Skuad Pribadi (`/setteam <ID>`, `/myteam`)**: Cek status cedera/Blank GW di skuad kamu, proyeksi total poin, dan ringkasan strategi.
+- **Skuad Sebelum Deadline (`/draft <15 pemain>`, `/cleardraft`, atau opsional `FPL_COOKIE`)**: Analisis skuad Wildcard/transfer baru sebelum deadline GW lewat! Mendukung pencarian nama tanpa aksen (`Odegaard`, `Gross`, `Muharemovic`, dll).
 - **Optimasi Formasi (`/formation`)**: Menghitung semua formasi legal FPL (`3-4-3` sampai `5-4-1`), menentukan Starting XI terbaik, urutan bench, dan siapa yang perlu dimasukkan/dicadangkan dibanding GW lalu.
 - **Rekomendasi Transfer / Rombak (`/transfer [FT]`)**: Mengidentifikasi pemain bermasalah dan mencari pengganti terbaik sesuai budget + aturan maksimal 3 pemain per klub, lengkap dengan opsi 1 transfer vs 2 transfer (termasuk hitung-hitungan hit `-4`).
 - **Strategi Power-Up / Chips (`/chips` atau `/powerup`)**: Mengecek chip yang masih tersedia di akunmu dan memberi rekomendasi kapan waktu optimal memakai **Wildcard**, **Free Hit**, **Bench Boost**, atau **Triple Captain**.

@@ -32,12 +32,54 @@ function writeAll(data) {
 
 export function setUserTeam(telegramUserId, teamId, managerName = '') {
   const users = readAll();
-  users[String(telegramUserId)] = {
+  const key = String(telegramUserId);
+  const existing = users[key] || {};
+  users[key] = {
+    ...existing,
     teamId: Number(teamId),
     managerName,
     updatedAt: new Date().toISOString(),
   };
   writeAll(users);
+}
+
+export function setUserDraft(telegramUserId, { targetGw, playerIds, bankTenths = null }) {
+  const users = readAll();
+  const key = String(telegramUserId);
+  const existing = users[key] || {};
+  users[key] = {
+    ...existing,
+    draft: {
+      targetGw: Number(targetGw),
+      playerIds: playerIds.map(Number),
+      bankTenths: bankTenths !== null ? Number(bankTenths) : null,
+      updatedAt: new Date().toISOString(),
+    },
+  };
+  writeAll(users);
+}
+
+export function clearUserDraft(telegramUserId) {
+  const users = readAll();
+  const key = String(telegramUserId);
+  if (users[key]?.draft) {
+    delete users[key].draft;
+    writeAll(users);
+    return true;
+  }
+  return false;
+}
+
+export function getUserDraft(telegramUserId, currentTargetGw) {
+  const user = getUserTeam(telegramUserId);
+  const draft = user?.draft;
+  if (!draft) return null;
+  // Auto-expire draft once deadline passes and targetGw advances
+  if (currentTargetGw && draft.targetGw < currentTargetGw) {
+    clearUserDraft(telegramUserId);
+    return null;
+  }
+  return draft;
 }
 
 export function getUserTeam(telegramUserId) {

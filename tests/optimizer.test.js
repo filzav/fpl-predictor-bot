@@ -5,6 +5,7 @@ import {
   recommendChips,
   recommendTransfers,
 } from '../src/optimizer.js';
+import { findPlayersByQuery, normalizeName } from '../src/predictor.js';
 
 function makePlayer(overrides) {
   return {
@@ -123,4 +124,20 @@ test('recommendChips recommends Triple Captain for DGW captain and respects used
     24
   );
   assert.notEqual(chipsUsed.bestChip?.key, '3xc');
+});
+
+test('normalizeName and findPlayersByQuery match accented names like Odegaard, Gross, Muharemovic', () => {
+  assert.equal(normalizeName('Ødegaard'), 'odegaard');
+  assert.equal(normalizeName('Groß'), 'gross');
+  assert.equal(normalizeName('Muharemović'), 'muharemovic');
+
+  const pool = [
+    makePlayer({ id: 1, webName: 'Ødegaard', fullName: 'Martin Ødegaard', teamShort: 'ARS' }),
+    makePlayer({ id: 2, webName: 'Groß', fullName: 'Pascal Groß', teamShort: 'BHA' }),
+    makePlayer({ id: 3, webName: 'Muharemović', fullName: 'Tarik Muharemović', teamShort: 'LEE' }),
+  ];
+
+  assert.equal(findPlayersByQuery(pool, 'Odegaard')[0]?.id, 1);
+  assert.equal(findPlayersByQuery(pool, 'Gross')[0]?.id, 2);
+  assert.equal(findPlayersByQuery(pool, 'muharemovic')[0]?.id, 3);
 });

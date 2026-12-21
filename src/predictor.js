@@ -293,20 +293,35 @@ export function buildAllPredictions(bootstrap, fixtures, targetGw) {
   return { predictions, byId, teamsById };
 }
 
+export function normalizeName(str) {
+  return String(str ?? '')
+    .replace(/ø/gi, 'o')
+    .replace(/ß/g, 'ss')
+    .replace(/đ/gi, 'd')
+    .replace(/ł/gi, 'l')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
 export function findPlayersByQuery(predictions, query) {
-  const q = query.trim().toLowerCase();
+  const q = normalizeName(query);
   if (!q) return [];
+
   const exact = predictions.filter(
-    (p) => p.webName.toLowerCase() === q || p.fullName.toLowerCase() === q
+    (p) => normalizeName(p.webName) === q || normalizeName(p.fullName) === q
   );
-  if (exact.length) return exact;
+  if (exact.length) {
+    return exact.sort((a, b) => b.xP - a.xP || b.ownership - a.ownership);
+  }
 
   return predictions
     .filter(
       (p) =>
-        p.webName.toLowerCase().includes(q) ||
-        p.fullName.toLowerCase().includes(q) ||
-        p.teamShort.toLowerCase() === q
+        normalizeName(p.webName).includes(q) ||
+        normalizeName(p.fullName).includes(q) ||
+        normalizeName(p.teamShort) === q
     )
     .sort((a, b) => b.xP - a.xP || b.ownership - a.ownership);
 }

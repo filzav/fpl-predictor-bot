@@ -2,12 +2,20 @@ import 'dotenv/config';
 import http from 'node:http';
 import { Bot, InlineKeyboard, webhookCallback } from 'grammy';
 import { clearCache, getManagerEntry } from './fplApi.js';
-import { getUserTeam, setUserTeam } from './userStore.js';
+import {
+  clearUserDraft,
+  getUserDraft,
+  getUserTeam,
+  setUserDraft,
+  setUserTeam,
+} from './userStore.js';
 import {
   analyzeManagerTeam,
+  comparePlayers,
   getCaptainPicks,
   getDifferentialPicks,
   getTopPredictions,
+  parseDraftSquad,
   searchPlayerAnalysis,
 } from './service.js';
 import {
@@ -17,6 +25,7 @@ import {
   formatDifferentials,
   formatFormationRecommendation,
   formatMyTeamOverview,
+  formatPlayerComparison,
   formatPlayerDetail,
   formatTopPredictions,
   formatTransferRecommendations,
@@ -108,9 +117,12 @@ bot.command(['start', 'help'], async (ctx) => {
     '<b>📋 Daftar Command:</b>',
     '• <code>/gw</code> atau <code>/top [GKP|DEF|MID|FWD]</code> — Prediksi top pemain GW ini',
     '• <code>/player &lt;nama&gt;</code> — Analisis detail 1 pemain + jadwal 5 GW',
+    '• <code>/compare &lt;A&gt; vs &lt;B&gt;</code> — Bandingkan 2 pemain head-to-head',
     '• <code>/captain</code> — Rekomendasi Captain &amp; Differential Captain',
     '• <code>/diff</code> — Pemain Differential (ownership &lt; 10%)',
     '• <code>/setteam &lt;ID&gt;</code> — Hubungkan FPL Team ID kamu',
+    '• <code>/draft &lt;15 pemain&gt;</code> — Input skuad Wildcard/transfer sebelum deadline',
+    '• <code>/cleardraft</code> — Hapus skuad draft &amp; balik ke data FPL',
     '• <code>/myteam</code> — Ringkasan kondisi skuad kamu GW ini',
     '• <code>/formation</code> — Rekomendasi formasi &amp; Starting XI terbaik',
     '• <code>/transfer [FT]</code> — Rekomendasi pemain yang harus dijual/dibeli',
@@ -149,6 +161,90 @@ bot.command('player', async (ctx) => {
     const data = await searchPlayerAnalysis(query);
     await ctx.reply(formatPlayerDetail(data), { parse_mode: 'HTML' });
   });
+});
+
+bot.command('compare', async (ctx) => {
+  await safeRun(ctx, async () => {
+    const raw = (ctx.match || '').trim();
+    const parts = raw
+      .split(/\s+vs\.?\s+|\s*[,|]\s*/i)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    if (parts.length < 2) {
+      await ctx.reply(
+        'Format: <code>/compare Pemain1 vs Pemain2</code>\nContoh: <code>/compare Haaland vs Wirtz</code> atau <code>/compare Bogle, Muharemovic</code>',
+        { parse_mode: 'HTML' }
+      );
+      return;
+    }
+
+    const res = await comparePlayers(parts[0], parts[1]);
+    await ctx.reply(formatPlayerComparison(res), { parse_mode: 'HTML' });
+  });
+});
+
+bot.command('draft', async (ctx) => {
+  await safeRun(ctx, async () => {
+    const teamId = await requireUserTeam(ctx);
+    if (!teamId) return;
+
+    const raw = (ctx.match || '').trim();
+    if (!raw) {
+      await ctx.reply(
+        '📝 <b>Cara pakai /draft (skuad sebelum deadline):</b>\n' +
+          'Kirim 15 nama pemain dipisahkan koma atau baris baru (2 GKP, 5 DEF, 5 MID, 3 FWD).\n\n' +
+          'Contoh:\n<code>/draft Verbruggen, Dubravka, Gabriel, Muharemovic, De Cuyper, O\'Shea, Bogle, Odegaard, Rogers, Wirtz, Barnes, Gross, Haaland, Calvert-Lewin, Kusi-Asare</code>\n\n' +
+          '<i>Draft otomatis terhapus setelah deadline GW lewat, atau ketik <code>/cleardraft</code> kapan saja.</i>',
+        { parse_mode: 'HTML' }
+      );
+      return;
+    }
+
+    const parsed = await parseDraftSquad(raw);
+    if (!parsed.ok) {
+      const errs = [];
+      if (parsed.notFound.length) {
+        errs.push(`• Tidak ditemukan: <b>${esc(parsed.notFound.join(', '))}</b>`);
+      }
+      if (parsed.duplicates.length) {
+        errs.push(`• Duplikat: <b>${esc(parsed.duplicates.join(', '))}</b>`);
+      }
+      if (!parsed.isValidComposition) {
+        errs.push(
+          `• Komposisi terbaca (${parsed.players.length}/15): ` +
+            `GKP ${parsed.counts[1]}/2, DEF ${parsed.counts[2]}/5, MID ${parsed.counts[3]}/5, FWD ${parsed.counts[4]}/3`
+        );
+      }
+      await ctx.reply(
+        `❌ Draft skuad belum valid:\n${errs.join('\n')}\n\nPastikan total 15 pemain (2 GKP, 5 DEF, 5 MID, 3 FWD).`,
+        { parse_mode: 'HTML' }
+      );
+      return;
+    }
+
+    setUserDraft(ctx.from.id, {
+      targetGw: parsed.gwInfo.targetGw,
+      playerIds: parsed.players.map((p) => p.id),
+    });
+
+    const summary = parsed.players.map((p) => `${p.webName} (${p.position})`).join(', ');
+    await ctx.reply(
+      `✅ <b>Skuad Draft GW${parsed.gwInfo.targetGw} tersimpan!</b>\n\n` +
+        `📋 15 Pemain: <i>${esc(summary)}</i>\n\n` +
+        'Sekarang /myteam, /formation, /transfer, dan /chips akan menganalisis skuad draft kamu (otomatis reset setelah deadline GW lewat):',
+      { parse_mode: 'HTML', reply_markup: teamActionKeyboard() }
+    );
+  });
+});
+
+bot.command('cleardraft', async (ctx) => {
+  const cleared = clearUserDraft(ctx.from?.id);
+  await ctx.reply(
+    cleared
+      ? '🗑️ Skuad draft dihapus. Analisis tim kembali memakai data resmi dari FPL API.'
+      : 'ℹ️ Tidak ada skuad draft yang aktif saat ini.'
+  );
 });
 
 bot.command('captain', async (ctx) => {
@@ -190,11 +286,16 @@ bot.command('setteam', async (ctx) => {
   });
 });
 
+async function runTeamAnalysis(ctx, teamId, extra = {}) {
+  const draft = getUserDraft(ctx.from?.id);
+  return analyzeManagerTeam(teamId, { ...extra, draft });
+}
+
 bot.command('myteam', async (ctx) => {
   await safeRun(ctx, async () => {
     const teamId = await requireUserTeam(ctx);
     if (!teamId) return;
-    const analysis = await analyzeManagerTeam(teamId);
+    const analysis = await runTeamAnalysis(ctx, teamId);
     await ctx.reply(formatMyTeamOverview(analysis), {
       parse_mode: 'HTML',
       reply_markup: teamActionKeyboard(),
@@ -206,7 +307,7 @@ bot.command('formation', async (ctx) => {
   await safeRun(ctx, async () => {
     const teamId = await requireUserTeam(ctx);
     if (!teamId) return;
-    const analysis = await analyzeManagerTeam(teamId);
+    const analysis = await runTeamAnalysis(ctx, teamId);
     await ctx.reply(formatFormationRecommendation(analysis), {
       parse_mode: 'HTML',
       reply_markup: teamActionKeyboard(),
@@ -219,8 +320,8 @@ bot.command('transfer', async (ctx) => {
     const teamId = await requireUserTeam(ctx);
     if (!teamId) return;
     const ftArg = Number((ctx.match || '').trim());
-    const freeTransfers = Number.isInteger(ftArg) && ftArg >= 1 && ftArg <= 5 ? ftArg : 1;
-    const analysis = await analyzeManagerTeam(teamId, { freeTransfers });
+    const freeTransfers = Number.isInteger(ftArg) && ftArg >= 1 && ftArg <= 5 ? ftArg : null;
+    const analysis = await runTeamAnalysis(ctx, teamId, { freeTransfers });
     await ctx.reply(formatTransferRecommendations(analysis), {
       parse_mode: 'HTML',
       reply_markup: teamActionKeyboard(),
@@ -232,7 +333,7 @@ bot.command(['chips', 'powerup'], async (ctx) => {
   await safeRun(ctx, async () => {
     const teamId = await requireUserTeam(ctx);
     if (!teamId) return;
-    const analysis = await analyzeManagerTeam(teamId);
+    const analysis = await runTeamAnalysis(ctx, teamId);
     await ctx.reply(formatChipRecommendations(analysis), {
       parse_mode: 'HTML',
       reply_markup: teamActionKeyboard(),
@@ -275,7 +376,7 @@ bot.on('callback_query:data', async (ctx) => {
 
     const teamId = await requireUserTeam(ctx);
     if (!teamId) return;
-    const analysis = await analyzeManagerTeam(teamId);
+    const analysis = await runTeamAnalysis(ctx, teamId);
 
     if (data === 'cb:myteam') {
       await ctx.reply(formatMyTeamOverview(analysis), {
@@ -311,9 +412,12 @@ bot.api
     { command: 'start', description: 'Menu utama & panduan bot' },
     { command: 'gw', description: 'Prediksi top pemain GW ini' },
     { command: 'player', description: 'Cek detail prediksi pemain (/player Salah)' },
+    { command: 'compare', description: 'Bandingkan 2 pemain (/compare Haaland vs Wirtz)' },
     { command: 'captain', description: 'Rekomendasi Captain & Differential' },
     { command: 'diff', description: 'Pemain Differential (ownership < 10%)' },
     { command: 'setteam', description: 'Hubungkan FPL Team ID kamu' },
+    { command: 'draft', description: 'Input skuad Wildcard/transfer sebelum deadline' },
+    { command: 'cleardraft', description: 'Hapus skuad draft' },
     { command: 'myteam', description: 'Analisis lengkap tim kamu GW ini' },
     { command: 'formation', description: 'Rekomendasi formasi & Starting XI terbaik' },
     { command: 'transfer', description: 'Rekomendasi jual/beli pemain' },
