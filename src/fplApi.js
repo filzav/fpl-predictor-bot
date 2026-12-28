@@ -10,6 +10,7 @@ const DEFAULT_HEADERS = {
 
 const cache = new Map();
 const inFlight = new Map();
+let cacheEpoch = 0;
 
 function getCacheTtlMs() {
   const mins = Number(process.env.FPL_CACHE_TTL_MINUTES || 15);
@@ -70,6 +71,11 @@ async function fetchJson(path, ttlMs = getCacheTtlMs()) {
 
 export function clearCache() {
   cache.clear();
+  cacheEpoch++;
+}
+
+export function getCacheEpoch() {
+  return cacheEpoch;
 }
 
 export async function getBootstrapData() {

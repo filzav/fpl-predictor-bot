@@ -1,5 +1,6 @@
 import {
   getBootstrapData,
+  getCacheEpoch,
   getFixtures,
   getLatestManagerSquad,
   resolveGameweeks,
@@ -15,6 +16,7 @@ import { getUserDraft } from './userStore.js';
 let memoizedCtx = null;
 
 export async function getGameweekContext() {
+  const epoch = getCacheEpoch();
   const [bootstrap, fixtures] = await Promise.all([
     getBootstrapData(),
     getFixtures(),
@@ -22,6 +24,7 @@ export async function getGameweekContext() {
 
   if (
     memoizedCtx &&
+    memoizedCtx.epoch === epoch &&
     memoizedCtx.bootstrap === bootstrap &&
     memoizedCtx.fixtures === fixtures
   ) {
@@ -42,7 +45,7 @@ export async function getGameweekContext() {
     byId,
   };
 
-  memoizedCtx = { bootstrap, fixtures, value };
+  memoizedCtx = { epoch, bootstrap, fixtures, value };
   return value;
 }
 
