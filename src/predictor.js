@@ -310,6 +310,7 @@ export function findPlayersByQuery(predictions, query) {
 
   // Detect optional club filter: "Name (ARS)" or "Name ARS"
   let nameQuery = raw;
+  /** @type {string | null} */
   let clubFilter = null;
 
   const parenMatch = raw.match(/^(.+?)\s*\(([A-Za-z]{3})\)\s*$/);

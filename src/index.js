@@ -57,7 +57,7 @@ if (webhookUrl) {
       });
       console.log(`✅ Telegram webhook registered: ${webhookUrl}/webhook`);
     } catch (err) {
-      console.error('❌ Gagal set webhook:', err.message);
+      console.error('❌ Gagal set webhook:', err instanceof Error ? err.message : String(err));
     }
   });
 } else {

@@ -49,6 +49,7 @@ async function fetchJson(path, ttlMs = getCacheTtlMs()) {
     });
 
     if (!response.ok) {
+      /** @type {Error & { status?: number }} */
       const err = new Error(`FPL API error ${response.status} on ${path}`);
       err.status = response.status;
       throw err;
@@ -101,6 +102,8 @@ export async function getManagerPicks(teamId, eventId) {
 /**
  * Determine if the caller is authorized to use the server's FPL_COOKIE.
  * Prevents leaking the owner's private pre-deadline squad/transfers to other Telegram users.
+ * @param {{ telegramUserId?: number | string | null, teamId?: number | string | null }} [params]
+ * @returns {boolean}
  */
 export function isLiveCookieAuthorized({ telegramUserId = null, teamId = null } = {}) {
   const cookie = process.env.FPL_COOKIE;
@@ -202,6 +205,9 @@ export function resolveGameweeks(events) {
 
 /**
  * Fetch manager's latest squad picks, falling back to earlier GWs if needed.
+ * @param {number} teamId
+ * @param {any[]} events
+ * @param {{ telegramUserId?: number | string | null, includeHistory?: boolean }} [options]
  */
 export async function getLatestManagerSquad(
   teamId,
@@ -231,7 +237,7 @@ export async function getLatestManagerSquad(
       },
       liveTransfers: liveMyTeam.transfers || null,
       picksGw: targetGw,
-      source: 'live',
+      source: /** @type {'live'} */ ('live'),
       targetGw,
       targetEvent,
     };
@@ -245,8 +251,8 @@ export async function getLatestManagerSquad(
       picksData = await getManagerPicks(teamId, gw);
       usedGw = gw;
       break;
-    } catch (err) {
-      if (err.status !== 404) throw err;
+    } catch (/** @type {any} */ err) {
+      if (err?.status !== 404) throw err;
     }
   }
 
@@ -260,7 +266,7 @@ export async function getLatestManagerSquad(
     picksData,
     liveTransfers: null,
     picksGw: usedGw,
-    source: 'public',
+    source: /** @type {'public'} */ ('public'),
     targetGw,
     targetEvent,
   };

@@ -13,6 +13,7 @@ import {
 } from './optimizer.js';
 import { getUserDraft } from './userStore.js';
 
+/** @type {{ epoch: number, bootstrap: any, fixtures: any, value: any } | null} */
 let memoizedCtx = null;
 
 export async function getGameweekContext() {
@@ -150,6 +151,7 @@ export async function comparePlayers(queryA, queryB) {
 
 export async function parseDraftSquad(rawText) {
   const ctx = await getGameweekContext();
+  /** @type {number | null} */
   let bankTenths = null;
 
   const rawTokens = rawText
@@ -209,6 +211,17 @@ export async function parseDraftSquad(rawText) {
   };
 }
 
+/**
+ * @param {number} teamId
+ * @param {{
+ *   freeTransfers?: number | null,
+ *   draft?: { targetGw: number, playerIds: number[], bankTenths?: number | null } | null,
+ *   telegramUserId?: number | string | null,
+ *   includeTransfers?: boolean,
+ *   includeChips?: boolean
+ * }} [options]
+ * @returns {Promise<import('./types.js').ManagerAnalysis>}
+ */
 export async function analyzeManagerTeam(
   teamId,
   {
@@ -244,6 +257,7 @@ export async function analyzeManagerTeam(
     resolvedDraft.playerIds.length === 15;
 
   let squadPlayers;
+  /** @type {'live' | 'draft' | 'public'} */
   let effectiveSource = source;
   let effectivePicksGw = picksGw;
 

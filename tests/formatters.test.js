@@ -137,8 +137,8 @@ test('formatPlayerComparison formats H2H winners, missing player, and samePlayer
     valueWinner: b,
     overallWinner: a,
   });
-  assert.match(h2h, /Form:<\/b> 8.5 🏆  vs  7/);
-  assert.match(h2h, /PPG:<\/b> 7.4  vs  7.8 🏆/);
+  assert.match(h2h, /Form:<\/b> 8.5 🏆 {2}vs {2}7/);
+  assert.match(h2h, /PPG:<\/b> 7.4 {2}vs {2}7.8 🏆/);
   assert.match(h2h, /Pilihan Overall:<\/b> <b>Haaland<\/b>/);
 });
 

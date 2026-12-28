@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_STORE_PATH = path.resolve(__dirname, '..', 'data', 'users.json');
 
+/** @type {string} */
 let storePath = process.env.USER_STORE_PATH || DEFAULT_STORE_PATH;
+/** @type {Record<string, any> | null} */
 let memoryCache = null;
 
 function ensureStoreDir() {
@@ -27,24 +29,27 @@ function loadFromDisk() {
   try {
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch (err) {
+  } catch (/** @type {any} */ err) {
     // Preserve corrupt file instead of silently wiping user data
     const backupPath = `${storePath}.corrupt.${Date.now()}`;
     try {
       fs.copyFileSync(storePath, backupPath);
-      console.error(`⚠️ users.json korup, backup disimpan ke ${backupPath}:`, err.message);
+      console.error(`⚠️ users.json korup, backup disimpan ke ${backupPath}:`, err?.message);
     } catch {
-      console.error('⚠️ users.json korup dan gagal membuat backup:', err.message);
+      console.error('⚠️ users.json korup dan gagal membuat backup:', err?.message);
     }
     return {};
   }
 }
 
+/** @returns {Record<string, any>} */
 function readAll() {
-  if (memoryCache === null) {
-    memoryCache = loadFromDisk();
+  if (memoryCache !== null) {
+    return memoryCache;
   }
-  return memoryCache;
+  const loaded = loadFromDisk();
+  memoryCache = loaded;
+  return loaded;
 }
 
 function writeAll(data) {
@@ -85,6 +90,10 @@ export function setUserTeam(telegramUserId, teamId, managerName = '') {
   writeAll(users);
 }
 
+/**
+ * @param {number | string} telegramUserId
+ * @param {{ targetGw: number, playerIds: number[], bankTenths?: number | null }} draft
+ */
 export function setUserDraft(telegramUserId, { targetGw, playerIds, bankTenths = null }) {
   const users = readAll();
   const key = String(telegramUserId);
