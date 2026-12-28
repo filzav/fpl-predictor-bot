@@ -1,8 +1,8 @@
 export const POSITIONS = {
-  1: { code: 'GKP', name: 'Kiper', goalPts: 6, csPts: 4 },
-  2: { code: 'DEF', name: 'Bek', goalPts: 6, csPts: 4 },
-  3: { code: 'MID', name: 'Gelandang', goalPts: 5, csPts: 1 },
-  4: { code: 'FWD', name: 'Penyerang', goalPts: 4, csPts: 0 },
+  1: { code: 'GKP', goalPts: 6, csPts: 4 },
+  2: { code: 'DEF', goalPts: 6, csPts: 4 },
+  3: { code: 'MID', goalPts: 5, csPts: 1 },
+  4: { code: 'FWD', goalPts: 4, csPts: 0 },
 };
 
 const FDR_ATTACK_MULT = {
@@ -23,6 +23,18 @@ const FDR_DEF_MULT = {
 
 export function formatPrice(costTenths) {
   return `£${(costTenths / 10).toFixed(1)}m`;
+}
+
+export function normalizeName(str) {
+  return String(str ?? '')
+    .replace(/ø/gi, 'o')
+    .replace(/ß/g, 'ss')
+    .replace(/đ/gi, 'd')
+    .replace(/ł/gi, 'l')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
 }
 
 export function getStatusMeta(player) {
@@ -94,7 +106,6 @@ export function buildTeamFixtureMap(fixtures, teamsById) {
  */
 function computeNailedness(player, completedGws) {
   if (completedGws <= 0) {
-    // Pre-season / GW1 fallback using price & ownership
     const ownership = parseFloat(player.selected_by_percent) || 0;
     return Math.min(1, 0.55 + ownership / 60);
   }
@@ -103,7 +114,6 @@ function computeNailedness(player, completedGws) {
   const minRatio = Math.min(1, (player.minutes || 0) / Math.max(90, maxPossibleMinutes));
   const startRatio = Math.min(1, (player.starts || 0) / Math.max(1, completedGws));
 
-  // Players who recently returned from injury might have lower season ratio but high form
   const form = parseFloat(player.form) || 0;
   const recentBoost = form >= 4.0 ? 0.25 : form >= 2.0 ? 0.15 : 0;
 
@@ -118,34 +128,27 @@ function computeBaseFixturePoints(player, posInfo, nailedness) {
   const ppg = parseFloat(player.points_per_game) || 0;
   const xG90 = parseFloat(player.expected_goals_per_90) || 0;
   const xA90 = parseFloat(player.expected_assists_per_90) || 0;
-  const xGC90 = parseFloat(player.expected_goals_conceded_per_90) || 1.35;
+  const parsedXGC90 = parseFloat(player.expected_goals_conceded_per_90);
+  const xGC90 =
+    Number.isFinite(parsedXGC90) && (player.minutes || 0) >= 90 ? parsedXGC90 : 1.35;
   const saves90 = parseFloat(player.saves_per_90) || 0;
   const epNext = parseFloat(player.ep_next) || 0;
 
-  // Expected appearance points
   const appPts = nailedness >= 0.65 ? 1.95 : nailedness >= 0.35 ? 1.45 : 0.8;
-
-  // Expected attacking points from underlying xG/xA
   const attackPts = (xG90 * posInfo.goalPts + xA90 * 3) * Math.min(1, nailedness + 0.15);
 
-  // Expected clean sheet probability (Poisson approx e^(-xGC90))
   const csProb = Math.exp(-Math.max(0.5, Math.min(2.6, xGC90)));
   const csPts = posInfo.csPts * csProb * (nailedness >= 0.5 ? 1 : 0.6);
 
-  // Extra saves for GKP
   const savePts = player.element_type === 1 ? (saves90 / 3) * 0.9 : 0;
-
-  // Penalty for goals conceded (GKP/DEF lose 1 pt per 2 goals conceded)
   const gcPenalty =
     player.element_type <= 2 ? Math.max(0, (xGC90 - 0.8) * 0.45) : 0;
 
-  // Estimated bonus points per appearance
   const apps = Math.max(1, Math.round((player.minutes || 0) / 70));
   const bonusPerApp = Math.min(1.2, (player.bonus || 0) / apps);
 
   const statModelPts = Math.max(0, appPts + attackPts + csPts + savePts + bonusPerApp - gcPenalty);
 
-  // Blend statistical model with FPL form, season PPG, and FPL's ep_next
   const hasRealMinutes = (player.minutes || 0) >= 90;
   if (!hasRealMinutes) {
     return epNext > 0 ? epNext * 0.75 + statModelPts * 0.25 : statModelPts;
@@ -162,11 +165,8 @@ function computeBaseFixturePoints(player, posInfo, nailedness) {
 /**
  * Predict points for a specific GW given a player's base score & fixtures in that GW.
  */
-function predictForGw(player, posInfo, basePts, nailedness, playProb, gwFixtures) {
-  if (!gwFixtures || gwFixtures.length === 0) {
-    return 0; // Blank Gameweek
-  }
-  if (playProb <= 0) {
+function predictForGw(player, basePts, nailedness, playProb, gwFixtures) {
+  if (!gwFixtures || gwFixtures.length === 0 || playProb <= 0) {
     return 0;
   }
 
@@ -177,7 +177,6 @@ function predictForGw(player, posInfo, basePts, nailedness, playProb, gwFixtures
     const fdrMult = isDefensive ? FDR_DEF_MULT[fdr] : FDR_ATTACK_MULT[fdr];
     const homeMult = fx.isHome ? 1.05 : 0.96;
 
-    // Slight rotation dampening if player isn't fully nailed
     const minutesFactor = nailedness >= 0.7 ? 1.0 : 0.55 + nailedness * 0.65;
     total += basePts * fdrMult * homeMult * minutesFactor;
   }
@@ -204,10 +203,9 @@ export function buildAllPredictions(bootstrap, fixtures, targetGw) {
     const gwFixtures = teamGwMap.get(targetGw) || [];
 
     const xP = Number(
-      predictForGw(player, posInfo, basePts, nailedness, statusMeta.playProb, gwFixtures).toFixed(2)
+      predictForGw(player, basePts, nailedness, statusMeta.playProb, gwFixtures).toFixed(2)
     );
 
-    // 3-GW horizon prediction (targetGw, targetGw+1, targetGw+2)
     const next3Fixtures = [];
     let xP3 = 0;
     for (let offset = 0; offset < 3; offset++) {
@@ -215,17 +213,15 @@ export function buildAllPredictions(bootstrap, fixtures, targetGw) {
       if (gw > 38) break;
       const fxList = teamGwMap.get(gw) || [];
       next3Fixtures.push({ gw, fixtures: fxList });
-      // For future GWs, doubtful players may recover slightly, injured still penalized
       const futurePlayProb =
         offset === 0
           ? statusMeta.playProb
           : player.status === 'd'
             ? Math.min(1, statusMeta.playProb + 0.25)
             : statusMeta.playProb;
-      xP3 += predictForGw(player, posInfo, basePts, nailedness, futurePlayProb, fxList);
+      xP3 += predictForGw(player, basePts, nailedness, futurePlayProb, fxList);
     }
 
-    // Next 5 GWs schedule for display
     const next5Schedule = [];
     for (let offset = 0; offset < 5; offset++) {
       const gw = targetGw + offset;
@@ -247,12 +243,19 @@ export function buildAllPredictions(bootstrap, fixtures, targetGw) {
       return Number((allFx.reduce((s, f) => s + f.fdr, 0) / allFx.length).toFixed(1));
     })();
 
+    const webName = player.web_name;
+    const fullName = `${player.first_name} ${player.second_name}`;
+    const teamShort = team?.short_name || '???';
+
     return {
       id: player.id,
-      webName: player.web_name,
-      fullName: `${player.first_name} ${player.second_name}`,
+      webName,
+      fullName,
+      normalizedWebName: normalizeName(webName),
+      normalizedFullName: normalizeName(fullName),
+      normalizedTeamShort: normalizeName(teamShort),
       teamId: player.team,
-      teamShort: team?.short_name || '???',
+      teamShort,
       teamName: team?.name || 'Unknown',
       positionId: player.element_type,
       position: posInfo.code,
@@ -290,38 +293,59 @@ export function buildAllPredictions(bootstrap, fixtures, targetGw) {
   });
 
   const byId = new Map(predictions.map((p) => [p.id, p]));
-  return { predictions, byId, teamsById };
+  return { predictions, byId };
 }
 
-export function normalizeName(str) {
-  return String(str ?? '')
-    .replace(/ø/gi, 'o')
-    .replace(/ß/g, 'ss')
-    .replace(/đ/gi, 'd')
-    .replace(/ł/gi, 'l')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
-}
-
+/**
+ * Find players by name, supporting accent-insensitive lookup and optional club hint:
+ * e.g., "Gabriel (ARS)" or "Gabriel ARS" or "Odegaard".
+ */
 export function findPlayersByQuery(predictions, query) {
-  const q = normalizeName(query);
+  const raw = String(query ?? '').trim();
+  if (!raw) return [];
+
+  const getWeb = (p) => p.normalizedWebName ?? normalizeName(p.webName);
+  const getFull = (p) => p.normalizedFullName ?? normalizeName(p.fullName);
+  const getTeam = (p) => p.normalizedTeamShort ?? normalizeName(p.teamShort);
+
+  // Detect optional club filter: "Name (ARS)" or "Name ARS"
+  let nameQuery = raw;
+  let clubFilter = null;
+
+  const parenMatch = raw.match(/^(.+?)\s*\(([A-Za-z]{3})\)\s*$/);
+  if (parenMatch) {
+    nameQuery = parenMatch[1].trim();
+    clubFilter = normalizeName(parenMatch[2]);
+  } else {
+    const spaceMatch = raw.match(/^(.+?)\s+([A-Za-z]{3})$/);
+    if (spaceMatch) {
+      const candidateClub = normalizeName(spaceMatch[2]);
+      const isRealClub = predictions.some((p) => getTeam(p) === candidateClub);
+      if (isRealClub) {
+        nameQuery = spaceMatch[1].trim();
+        clubFilter = candidateClub;
+      }
+    }
+  }
+
+  const q = normalizeName(nameQuery);
   if (!q) return [];
 
-  const exact = predictions.filter(
-    (p) => normalizeName(p.webName) === q || normalizeName(p.fullName) === q
-  );
+  const pool = clubFilter
+    ? predictions.filter((p) => getTeam(p) === clubFilter)
+    : predictions;
+
+  const exact = pool.filter((p) => getWeb(p) === q || getFull(p) === q);
   if (exact.length) {
     return exact.sort((a, b) => b.xP - a.xP || b.ownership - a.ownership);
   }
 
-  return predictions
+  return pool
     .filter(
       (p) =>
-        normalizeName(p.webName).includes(q) ||
-        normalizeName(p.fullName).includes(q) ||
-        normalizeName(p.teamShort) === q
+        getWeb(p).includes(q) ||
+        getFull(p).includes(q) ||
+        (!clubFilter && getTeam(p) === q)
     )
     .sort((a, b) => b.xP - a.xP || b.ownership - a.ownership);
 }

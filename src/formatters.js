@@ -19,14 +19,16 @@ function formatDeadline(targetEvent) {
   if (!targetEvent?.deadline_time) return '';
   try {
     const dt = new Date(targetEvent.deadline_time);
-    return dt.toLocaleString('id-ID', {
-      timeZone: 'Asia/Jakarta',
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-    }) + ' WIB';
+    return (
+      dt.toLocaleString('id-ID', {
+        timeZone: 'Asia/Jakarta',
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      }) + ' WIB'
+    );
   } catch {
     return '';
   }
@@ -37,7 +39,11 @@ export function formatTopPredictions({ gwInfo, position, players }) {
   const deadline = formatDeadline(gwInfo.targetEvent);
   const lines = [
     `⚽ <b>Prediksi Top Pemain — GW${gwInfo.targetGw} (${esc(posLabel)})</b>`,
-    deadline ? `⏰ Deadline: ${esc(deadline)}` : '',
+    gwInfo.isSeasonOver
+      ? '🏁 <i>Musim FPL telah selesai — menampilkan statistik akhir GW terakhir.</i>'
+      : deadline
+        ? `⏰ Deadline: ${esc(deadline)}`
+        : '',
     '',
   ];
 
@@ -60,7 +66,7 @@ export function formatTopPredictions({ gwInfo, position, players }) {
 
 export function formatPlayerDetail({ gwInfo, matches }) {
   if (!matches.length) {
-    return '❌ Pemain tidak ditemukan. Coba ketik nama belakangnya, contoh: <code>/player Salah</code> atau <code>/player Haaland</code>.';
+    return '❌ Pemain tidak ditemukan. Coba ketik nama belakangnya, contoh: <code>/player Salah</code> atau <code>/player Gabriel ARS</code>.';
   }
 
   const p = matches[0];
@@ -71,7 +77,8 @@ export function formatPlayerDetail({ gwInfo, matches }) {
   else if (p.xP3 < 8.0) verdict = '🟡 PERTIMBANGKAN JUAL';
 
   const scheduleLines = p.next5Schedule.map(
-    (s) => `  • GW${s.gw}: ${fdrBadge(s.avgFdr)} ${esc(s.labels.join(', '))}${s.count >= 2 ? ' 🔥DGW' : ''}`
+    (s) =>
+      `  • GW${s.gw}: ${fdrBadge(s.avgFdr)} ${esc(s.labels.join(', '))}${s.count >= 2 ? ' 🔥DGW' : ''}`
   );
 
   const lines = [
@@ -148,6 +155,9 @@ export function formatDifferentials({ gwInfo, players }) {
 
 function formatSourceNote(analysis) {
   const { gwInfo, picksGw, source, activeChip } = analysis;
+  if (gwInfo.isSeasonOver) {
+    return `🏁 <i>Musim FPL telah selesai (data akhir GW${picksGw}).</i>`;
+  }
   if (source === 'live') {
     const chipTxt = activeChip ? ` • Chip aktif: ${activeChip}` : '';
     return `🟢 <i>Sumber: Skuad Live GW${gwInfo.targetGw}${esc(chipTxt)}</i>`;
@@ -163,7 +173,15 @@ function formatSourceNote(analysis) {
 
 export function formatPlayerComparison(comp) {
   if (comp.error) {
-    const missing = [comp.missingA, comp.missingB].filter(Boolean).map((m) => `<b>${esc(m)}</b>`);
+    if (comp.samePlayer) {
+      return (
+        `ℹ️ Kedua input mengarah ke pemain yang sama: <b>${esc(comp.samePlayer.webName)}</b> (${esc(comp.samePlayer.teamShort)}).\n` +
+        'Jika ada pemain dengan nama belakang sama, tambahkan kode klub, contoh: <code>/compare Silva MCI vs Silva FUL</code>.'
+      );
+    }
+    const missing = [comp.missingA, comp.missingB]
+      .filter(Boolean)
+      .map((m) => `<b>${esc(m)}</b>`);
     return (
       `❌ Pemain tidak ditemukan: ${missing.join(', ')}.\n` +
       'Contoh pemakaian: <code>/compare Haaland vs Salah</code> atau <code>/compare Wirtz, Barnes</code>'
@@ -181,6 +199,7 @@ export function formatPlayerComparison(comp) {
   const [xpA, xpB] = mark(a.xP, b.xP);
   const [xp3A, xp3B] = mark(a.xP3, b.xP3);
   const [formA, formB] = mark(a.form, b.form);
+  const [ppgA, ppgB] = mark(a.ppg, b.ppg);
   const [xgiA, xgiB] = mark(a.xGI90, b.xGI90);
   const [valA, valB] = mark(a.valueScore, b.valueScore);
   const [fdrA, fdrB] = mark(a.avgFdrNext3, b.avgFdrNext3, false);
@@ -197,12 +216,13 @@ export function formatPlayerComparison(comp) {
     '',
     `🎯 <b>Prediksi GW${gwInfo.targetGw}:</b> ${a.xP} xP${xpA}  vs  ${b.xP} xP${xpB}`,
     `📆 <b>Prediksi 3 GW:</b> ${a.xP3} xP${xp3A}  vs  ${b.xP3} xP${xp3B}`,
-    `📈 <b>Form / PPG:</b> ${a.form} / ${a.ppg}${formA}  vs  ${b.form} / ${b.ppg}${formB}`,
+    `📈 <b>Form:</b> ${a.form}${formA}  vs  ${b.form}${formB}`,
+    `📊 <b>PPG:</b> ${a.ppg}${ppgA}  vs  ${b.ppg}${ppgB}`,
     `⚡ <b>xGI/90:</b> ${a.xGI90}${xgiA}  vs  ${b.xGI90}${xgiB}`,
     `💎 <b>Value (xP/£m):</b> ${a.valueScore}${valA}  vs  ${b.valueScore}${valB}`,
     `👥 <b>Ownership:</b> ${a.ownership}%  vs  ${b.ownership}%`,
     `⏱️ <b>Nailedness:</b> ${Math.round(a.nailedness * 100)}%  vs  ${Math.round(b.nailedness * 100)}%`,
-    `📊 <b>Avg FDR 3GW:</b> ${a.avgFdrNext3}${fdrA}  vs  ${b.avgFdrNext3}${fdrB}`,
+    `🗓️ <b>Avg FDR 3GW:</b> ${a.avgFdrNext3}${fdrA}  vs  ${b.avgFdrNext3}${fdrB}`,
     '',
     `📅 <b>Jadwal 3 GW (${esc(a.webName)}):</b> ${sched(a)}`,
     `📅 <b>Jadwal 3 GW (${esc(b.webName)}):</b> ${sched(b)}`,
@@ -224,6 +244,13 @@ export function formatMyTeamOverview(analysis) {
     ? `#${Number(entry.summary_overall_rank).toLocaleString('id-ID')}`
     : '-';
 
+  const capText = optimization.captain
+    ? `<b>${esc(optimization.captain.webName)}</b> (${optimization.captain.xP} xP)`
+    : '-';
+  const vcText = optimization.viceCaptain
+    ? `<b>${esc(optimization.viceCaptain.webName)}</b> (${optimization.viceCaptain.xP} xP)`
+    : '-';
+
   const lines = [
     `🏟️ <b>${esc(entry.name)}</b> (${esc(managerName)})`,
     `📊 Total Poin: <b>${entry.summary_overall_points}</b> | Rank: <b>${rank}</b> | Bank: <b>${formatPrice(bankTenths)}</b>`,
@@ -233,13 +260,12 @@ export function formatMyTeamOverview(analysis) {
     `📈 <b>Proyeksi Poin Optimal:</b> <b>${optimization.totalXP} xP</b> (Bench: ${optimization.benchXP} xP)`,
     `📐 Formasi Terbaik: <b>${optimization.formation}</b>${
       optimization.formationChanged
-        ? ` (sekarang ${optimization.currentFormation}, +${optimization.xpGainVsCurrent} xP)`
+        ? ` (sekarang ${optimization.currentFormation}, ${optimization.xpGainVsCurrent >= 0 ? '+' : ''}${optimization.xpGainVsCurrent} xP)`
         : ' (sudah optimal)'
     }`,
-    `©️ Captain: <b>${esc(optimization.captain.webName)}</b> (${optimization.captain.xP} xP) | VC: <b>${esc(optimization.viceCaptain.webName)}</b> (${optimization.viceCaptain.xP} xP)`,
+    `©️ Captain: ${capText} | VC: ${vcText}`,
   ];
 
-  // Alerts for injured/BGW players
   const alerts = analysis.squadPlayers.filter((p) => p.playProb < 0.75 || p.isBGW);
   if (alerts.length) {
     lines.push('', '⚠️ <b>Peringatan Skuad:</b>');
@@ -251,11 +277,12 @@ export function formatMyTeamOverview(analysis) {
     lines.push('', '✅ Semua pemain di skuad kamu dalam kondisi fit & ada jadwal main!');
   }
 
-  lines.push(
-    '',
-    `🔄 <b>Ringkasan Transfer:</b> ${esc(transfers.advice)}`,
-    `⚡ <b>Ringkasan Power-Up:</b> ${esc(chips.summary)}`
-  );
+  if (transfers) {
+    lines.push('', `🔄 <b>Ringkasan Transfer:</b> ${esc(transfers.advice)}`);
+  }
+  if (chips) {
+    lines.push(`⚡ <b>Ringkasan Power-Up:</b> ${esc(chips.summary)}`);
+  }
 
   return lines.join('\n');
 }
@@ -290,11 +317,12 @@ export function formatFormationRecommendation(analysis) {
   const posGroups = ['GKP', 'DEF', 'MID', 'FWD'];
   for (const pos of posGroups) {
     const group = optimization.starters.filter((p) => p.position === pos);
+    if (!group.length) continue;
     const items = group.map((p) => {
       const badge =
-        p.id === optimization.captain.id
+        p.id === optimization.captain?.id
           ? ' (C)'
-          : p.id === optimization.viceCaptain.id
+          : p.id === optimization.viceCaptain?.id
             ? ' (VC)'
             : '';
       return `${p.statusEmoji} <b>${esc(p.webName)}${badge}</b> [${p.xP} xP • ${esc(p.fixturesLabel)}]`;
@@ -304,7 +332,7 @@ export function formatFormationRecommendation(analysis) {
 
   lines.push('', '🪑 <b>Urutan Cadangan (Bench Order):</b>');
   optimization.bench.forEach((p, idx) => {
-    const label = idx === 0 ? 'GKP' : `Sub ${idx}`;
+    const label = idx === 0 && p.positionId === 1 ? 'GKP' : `Sub ${idx === 0 ? 1 : idx}`;
     lines.push(
       `  ${label}. ${p.statusEmoji} ${esc(p.webName)} (${p.position}) — ${p.xP} xP | ${esc(p.fixturesLabel)}`
     );
@@ -315,9 +343,13 @@ export function formatFormationRecommendation(analysis) {
 
 export function formatTransferRecommendations(analysis) {
   const { gwInfo, entry, transfers } = analysis;
+  const ftDisplay = transfers.isUnlimitedTransfers
+    ? '♾️ Unlimited'
+    : String(transfers.freeTransfers);
+
   const lines = [
     `🔄 <b>Rekomendasi Rombak / Transfer — GW${gwInfo.targetGw}</b>`,
-    `🏟️ Tim: <b>${esc(entry.name)}</b> | 💰 Bank: <b>${formatPrice(transfers.bankTenths)}</b> | 🎫 FT: <b>${transfers.freeTransfers}</b>`,
+    `🏟️ Tim: <b>${esc(entry.name)}</b> | 💰 Bank: <b>${formatPrice(transfers.bankTenths)}</b> | 🎫 FT: <b>${ftDisplay}</b>`,
     formatSourceNote(analysis),
     '',
     `🧭 <b>Saran Utama:</b> ${esc(transfers.advice)}`,
@@ -339,12 +371,16 @@ export function formatTransferRecommendations(analysis) {
 
   if (transfers.bestDoubleMove) {
     const dm = transfers.bestDoubleMove;
-    const hitNote = dm.hitCost > 0 ? ` (sudah dikurangi hit -${dm.hitCost})` : ' (gratis pakai 2 FT)';
+    const hitNote = transfers.isUnlimitedTransfers
+      ? ' (gratis — chip aktif)'
+      : dm.hitCost > 0
+        ? ` (sudah dikurangi hit -${dm.hitCost})`
+        : ' (gratis pakai 2 FT)';
     lines.push(
       '',
       `🔥 <b>Opsi Rombak 2 Pemain${hitNote}:</b>`,
-      `• ${esc(dm.moves[0].out.webName)} ➡️ <b>${esc(dm.moves[0].in.webName)}</b>`,
-      `• ${esc(dm.moves[1].out.webName)} ➡️ <b>${esc(dm.moves[1].in.webName)}</b>`,
+      `• ${esc(dm.moves[0].out.webName)} (${dm.moves[0].out.price}) ➡️ <b>${esc(dm.moves[0].in.webName)}</b> (${dm.moves[0].in.price})`,
+      `• ${esc(dm.moves[1].out.webName)} (${dm.moves[1].out.price}) ➡️ <b>${esc(dm.moves[1].in.webName)}</b> (${dm.moves[1].in.price})`,
       `📈 Net Gain 3GW: <b>${dm.netDeltaXP3 >= 0 ? '+' : ''}${dm.netDeltaXP3} xP</b> | Sisa Bank: ${formatPrice(dm.remainingBankTenths)}`
     );
   }
@@ -368,11 +404,13 @@ export function formatChipRecommendations(analysis) {
   ];
 
   chips.chips.forEach((c) => {
-    const statusIcon = !c.available
-      ? '☑️ Terpakai'
-      : c.recommended
-        ? '🔥 REKOMENDASI PAKAI'
-        : '⏳ Simpan Dulu';
+    const statusIcon = c.activeNow
+      ? '🟢 SEDANG AKTIF'
+      : !c.available
+        ? '☑️ Terpakai'
+        : c.recommended
+          ? '🔥 REKOMENDASI PAKAI'
+          : '⏳ Simpan Dulu';
     lines.push(`<b>${esc(c.name)}</b> — ${statusIcon}\n   <i>${esc(c.reason)}</i>`);
   });
 

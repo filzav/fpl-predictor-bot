@@ -10,27 +10,40 @@ import {
   recommendChips,
   recommendTransfers,
 } from './optimizer.js';
+import { getUserDraft } from './userStore.js';
+
+let memoizedCtx = null;
 
 export async function getGameweekContext() {
   const [bootstrap, fixtures] = await Promise.all([
     getBootstrapData(),
     getFixtures(),
   ]);
+
+  if (
+    memoizedCtx &&
+    memoizedCtx.bootstrap === bootstrap &&
+    memoizedCtx.fixtures === fixtures
+  ) {
+    return memoizedCtx.value;
+  }
+
   const gwInfo = resolveGameweeks(bootstrap.events);
-  const { predictions, byId, teamsById } = buildAllPredictions(
+  const { predictions, byId } = buildAllPredictions(
     bootstrap,
     fixtures,
     gwInfo.targetGw
   );
 
-  return {
+  const value = {
     bootstrap,
-    fixtures,
     gwInfo,
     predictions,
     byId,
-    teamsById,
   };
+
+  memoizedCtx = { bootstrap, fixtures, value };
+  return value;
 }
 
 export async function getTopPredictions(positionCode = 'ALL', limit = 10) {
@@ -101,6 +114,14 @@ export async function comparePlayers(queryA, queryB) {
   const a = matchesA[0];
   const b = matchesB[0];
 
+  if (a.id === b.id) {
+    return {
+      gwInfo: ctx.gwInfo,
+      error: true,
+      samePlayer: a,
+    };
+  }
+
   const gwWinner = a.xP === b.xP ? null : a.xP > b.xP ? a : b;
   const horizonWinner = a.xP3 === b.xP3 ? null : a.xP3 > b.xP3 ? a : b;
   const valueWinner =
@@ -126,10 +147,22 @@ export async function comparePlayers(queryA, queryB) {
 
 export async function parseDraftSquad(rawText) {
   const ctx = await getGameweekContext();
-  const tokens = rawText
+  let bankTenths = null;
+
+  const rawTokens = rawText
     .split(/[\n,;]+/)
     .map((s) => s.trim())
     .filter(Boolean);
+
+  const tokens = [];
+  for (const token of rawTokens) {
+    const bankMatch = token.match(/^bank\s*[:=]?\s*£?(\d+(?:\.\d+)?)\s*m?$/i);
+    if (bankMatch) {
+      bankTenths = Math.round(parseFloat(bankMatch[1]) * 10);
+      continue;
+    }
+    tokens.push(token);
+  }
 
   const players = [];
   const seenIds = new Set();
@@ -165,6 +198,7 @@ export async function parseDraftSquad(rawText) {
     gwInfo: ctx.gwInfo,
     ok: notFound.length === 0 && duplicates.length === 0 && isValidComposition,
     players,
+    bankTenths,
     counts,
     notFound,
     duplicates,
@@ -174,19 +208,37 @@ export async function parseDraftSquad(rawText) {
 
 export async function analyzeManagerTeam(
   teamId,
-  { freeTransfers = null, draft = null } = {}
+  {
+    freeTransfers = null,
+    draft = null,
+    telegramUserId = null,
+    includeTransfers = true,
+    includeChips = true,
+  } = {}
 ) {
   const ctx = await getGameweekContext();
-  const managerData = await getLatestManagerSquad(teamId, ctx.bootstrap.events);
-  const { entry, history, picksData, liveTransfers, picksGw, source, targetGw } =
-    managerData;
+  const targetGw = ctx.gwInfo.targetGw;
+
+  // Auto-expire stale drafts when telegramUserId is known
+  const resolvedDraft =
+    draft !== null
+      ? draft
+      : telegramUserId !== null
+        ? getUserDraft(telegramUserId, targetGw)
+        : null;
+
+  const managerData = await getLatestManagerSquad(teamId, ctx.bootstrap.events, {
+    telegramUserId,
+    includeHistory: includeChips,
+  });
+  const { entry, history, picksData, liveTransfers, picksGw, source } = managerData;
 
   const useDraft =
     source !== 'live' &&
-    draft &&
-    draft.targetGw === targetGw &&
-    Array.isArray(draft.playerIds) &&
-    draft.playerIds.length === 15;
+    resolvedDraft &&
+    resolvedDraft.targetGw === targetGw &&
+    Array.isArray(resolvedDraft.playerIds) &&
+    resolvedDraft.playerIds.length === 15;
 
   let squadPlayers;
   let effectiveSource = source;
@@ -195,7 +247,7 @@ export async function analyzeManagerTeam(
   if (useDraft) {
     effectiveSource = 'draft';
     effectivePicksGw = targetGw;
-    squadPlayers = draft.playerIds
+    squadPlayers = resolvedDraft.playerIds
       .map((id) => ctx.byId.get(id))
       .filter(Boolean)
       .map((pred) => ({
@@ -222,33 +274,38 @@ export async function analyzeManagerTeam(
   }
 
   const bankTenths =
-    useDraft && draft.bankTenths !== null && draft.bankTenths !== undefined
-      ? draft.bankTenths
+    useDraft && resolvedDraft.bankTenths !== null && resolvedDraft.bankTenths !== undefined
+      ? resolvedDraft.bankTenths
       : picksData.entry_history?.bank ?? entry.last_deadline_bank ?? 0;
 
+  const activeChip = picksData.active_chip || null;
   const resolvedFT =
     freeTransfers !== null
       ? freeTransfers
       : liveTransfers?.limit ?? 1;
 
   const optimization = optimizeFormation(squadPlayers);
-  const transfers = recommendTransfers(squadPlayers, ctx.predictions, {
-    bankTenths,
-    freeTransfers: resolvedFT,
-  });
-  const chips = recommendChips(
-    squadPlayers,
-    optimization,
-    transfers,
-    history,
-    targetGw
-  );
+  const transfers =
+    includeTransfers || includeChips
+      ? recommendTransfers(squadPlayers, ctx.predictions, {
+          bankTenths,
+          freeTransfers: resolvedFT,
+          optimization,
+          activeChip,
+        })
+      : null;
+
+  const chips = includeChips
+    ? recommendChips(squadPlayers, optimization, transfers, history, targetGw, {
+        activeChip,
+      })
+    : null;
 
   return {
     gwInfo: ctx.gwInfo,
     picksGw: effectivePicksGw,
     source: effectiveSource,
-    activeChip: picksData.active_chip || null,
+    activeChip,
     entry,
     bankTenths,
     squadPlayers,

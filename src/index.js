@@ -4,7 +4,6 @@ import { Bot, InlineKeyboard, webhookCallback } from 'grammy';
 import { clearCache, getManagerEntry } from './fplApi.js';
 import {
   clearUserDraft,
-  getUserDraft,
   getUserTeam,
   setUserDraft,
   setUserTeam,
@@ -38,7 +37,29 @@ if (!token || token === 'paste_token_bot_kamu_di_sini') {
   process.exit(1);
 }
 
+const webhookUrl = (process.env.WEBHOOK_URL || '').replace(/\/+$/, '');
+const webhookSecret = (process.env.WEBHOOK_SECRET || '').trim();
+if (webhookUrl && !webhookSecret) {
+  console.error('❌ WEBHOOK_SECRET wajib diatur saat WEBHOOK_URL digunakan (mencegah forged webhook request).');
+  process.exit(1);
+}
+
+const ownerTelegramId = (process.env.FPL_OWNER_TELEGRAM_ID || '').trim();
+if (process.env.FPL_COOKIE && !ownerTelegramId) {
+  console.warn(
+    '⚠️ SECURITY WARNING: FPL_COOKIE aktif tanpa FPL_OWNER_TELEGRAM_ID! ' +
+      'Disarankan set FPL_OWNER_TELEGRAM_ID di .env agar cookie sesi kamu tidak terpakai oleh user Telegram lain.'
+  );
+}
+
 const bot = new Bot(token);
+
+// Per-user rate limiting & concurrency lock to prevent double-click/spam abuse
+const USER_COOLDOWN_MS = 1500;
+const REFRESH_COOLDOWN_MS = 60_000;
+const lastActionAt = new Map();
+const activeUsers = new Set();
+let lastRefreshAt = 0;
 
 function mainMenuKeyboard() {
   return new InlineKeyboard()
@@ -72,33 +93,70 @@ function teamActionKeyboard() {
     .text('⚽ Top Pemain GW', 'cb:top:ALL');
 }
 
+const MAX_TG_LEN = 4000;
+
+/**
+ * Send HTML reply safely respecting Telegram's 4096-character limit.
+ */
+async function replyHtml(ctx, text, extra = {}) {
+  const safeText =
+    text.length <= MAX_TG_LEN
+      ? text
+      : `${text.slice(0, MAX_TG_LEN - 40)}\n\n<i>...(pesan dipotong)</i>`;
+  return ctx.reply(safeText, { parse_mode: 'HTML', ...extra });
+}
+
 async function requireUserTeam(ctx) {
   const saved = getUserTeam(ctx.from?.id);
   if (!saved) {
-    await ctx.reply(
+    await replyHtml(
+      ctx,
       'ℹ️ Kamu belum menghubungkan FPL Team ID.\n\n' +
         'Ketik: <code>/setteam TEAM_ID</code>\n' +
         'Contoh: <code>/setteam 123456</code>\n\n' +
-        '💡 <i>Cara cari Team ID: buka web FPL → klik tab <b>Points</b> → lihat angka di URL: <code>fantasy.premierleague.com/entry/<b>ANGKA_INI</b>/event/...</code></i>',
-      { parse_mode: 'HTML' }
+        '💡 <i>Cara cari Team ID: buka web FPL → klik tab <b>Points</b> → lihat angka di URL: <code>fantasy.premierleague.com/entry/<b>ANGKA_INI</b>/event/...</code></i>'
     );
     return null;
   }
   return saved.teamId;
 }
 
-async function safeRun(ctx, fn) {
+async function safeRun(ctx, fn, { lockUser = false } = {}) {
+  const userId = ctx.from?.id ? String(ctx.from.id) : null;
+
+  if (userId) {
+    const now = Date.now();
+    const prev = lastActionAt.get(userId) || 0;
+    if (now - prev < USER_COOLDOWN_MS) {
+      return; // Silently drop rapid spam/double-click
+    }
+    if (lockUser && activeUsers.has(userId)) {
+      return; // Already processing a request for this user
+    }
+    lastActionAt.set(userId, now);
+    if (lastActionAt.size > 500) {
+      for (const [k, ts] of lastActionAt) {
+        if (now - ts > 60_000) lastActionAt.delete(k);
+      }
+    }
+    if (lockUser) activeUsers.add(userId);
+  }
+
   try {
     await fn();
   } catch (err) {
     console.error('Bot error:', err);
-    const msg =
-      err?.status === 404
-        ? '❌ Data tidak ditemukan di FPL API. Pastikan Team ID benar dan musim sedang aktif.'
-        : err?.status === 503
-          ? '⏳ Server FPL sedang update/maintenance. Coba lagi beberapa menit lagi ya!'
-          : `❌ Terjadi error: ${esc(err?.message || 'Gagal mengambil data FPL')}`;
-    await ctx.reply(msg, { parse_mode: 'HTML' });
+    let msg = '❌ Terjadi kendala saat mengambil data FPL. Coba lagi sebentar ya!';
+    if (err?.status === 404) {
+      msg = '❌ Data tidak ditemukan di FPL API. Pastikan Team ID benar dan musim sedang aktif.';
+    } else if (err?.status === 503 || err?.status === 429) {
+      msg = '⏳ Server FPL sedang sibuk/maintenance. Coba lagi beberapa menit lagi ya!';
+    } else if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+      msg = '⏱️ Koneksi ke server FPL timeout. Coba ulangi beberapa saat lagi.';
+    }
+    await replyHtml(ctx, msg);
+  } finally {
+    if (userId && lockUser) activeUsers.delete(userId);
   }
 }
 
@@ -130,10 +188,7 @@ bot.command(['start', 'help'], async (ctx) => {
     '• <code>/refresh</code> — Ambil ulang data terbaru dari server FPL',
   ].join('\n');
 
-  await ctx.reply(text, {
-    parse_mode: 'HTML',
-    reply_markup: mainMenuKeyboard(),
-  });
+  await replyHtml(ctx, text, { reply_markup: mainMenuKeyboard() });
 });
 
 bot.command(['gw', 'top'], async (ctx) => {
@@ -142,8 +197,7 @@ bot.command(['gw', 'top'], async (ctx) => {
     const validPos = ['ALL', 'GKP', 'DEF', 'MID', 'FWD'];
     const pos = validPos.includes(arg) ? arg : 'ALL';
     const data = await getTopPredictions(pos, 10);
-    await ctx.reply(formatTopPredictions(data), {
-      parse_mode: 'HTML',
+    await replyHtml(ctx, formatTopPredictions(data), {
       reply_markup: positionFilterKeyboard(),
     });
   });
@@ -153,13 +207,11 @@ bot.command('player', async (ctx) => {
   await safeRun(ctx, async () => {
     const query = (ctx.match || '').trim();
     if (!query) {
-      await ctx.reply('Ketik nama pemainnya ya, contoh: <code>/player Salah</code>', {
-        parse_mode: 'HTML',
-      });
+      await replyHtml(ctx, 'Ketik nama pemainnya ya, contoh: <code>/player Salah</code> atau <code>/player Gabriel ARS</code>');
       return;
     }
     const data = await searchPlayerAnalysis(query);
-    await ctx.reply(formatPlayerDetail(data), { parse_mode: 'HTML' });
+    await replyHtml(ctx, formatPlayerDetail(data));
   });
 });
 
@@ -172,70 +224,80 @@ bot.command('compare', async (ctx) => {
       .filter(Boolean);
 
     if (parts.length < 2) {
-      await ctx.reply(
-        'Format: <code>/compare Pemain1 vs Pemain2</code>\nContoh: <code>/compare Haaland vs Wirtz</code> atau <code>/compare Bogle, Muharemovic</code>',
-        { parse_mode: 'HTML' }
+      await replyHtml(
+        ctx,
+        'Format: <code>/compare Pemain1 vs Pemain2</code>\nContoh: <code>/compare Haaland vs Wirtz</code> atau <code>/compare Silva MCI vs Silva FUL</code>'
       );
       return;
     }
 
     const res = await comparePlayers(parts[0], parts[1]);
-    await ctx.reply(formatPlayerComparison(res), { parse_mode: 'HTML' });
+    await replyHtml(ctx, formatPlayerComparison(res));
   });
 });
 
 bot.command('draft', async (ctx) => {
-  await safeRun(ctx, async () => {
-    const teamId = await requireUserTeam(ctx);
-    if (!teamId) return;
+  await safeRun(
+    ctx,
+    async () => {
+      const teamId = await requireUserTeam(ctx);
+      if (!teamId) return;
 
-    const raw = (ctx.match || '').trim();
-    if (!raw) {
-      await ctx.reply(
-        '📝 <b>Cara pakai /draft (skuad sebelum deadline):</b>\n' +
-          'Kirim 15 nama pemain dipisahkan koma atau baris baru (2 GKP, 5 DEF, 5 MID, 3 FWD).\n\n' +
-          'Contoh:\n<code>/draft Verbruggen, Dubravka, Gabriel, Muharemovic, De Cuyper, O\'Shea, Bogle, Odegaard, Rogers, Wirtz, Barnes, Gross, Haaland, Calvert-Lewin, Kusi-Asare</code>\n\n' +
-          '<i>Draft otomatis terhapus setelah deadline GW lewat, atau ketik <code>/cleardraft</code> kapan saja.</i>',
-        { parse_mode: 'HTML' }
-      );
-      return;
-    }
-
-    const parsed = await parseDraftSquad(raw);
-    if (!parsed.ok) {
-      const errs = [];
-      if (parsed.notFound.length) {
-        errs.push(`• Tidak ditemukan: <b>${esc(parsed.notFound.join(', '))}</b>`);
-      }
-      if (parsed.duplicates.length) {
-        errs.push(`• Duplikat: <b>${esc(parsed.duplicates.join(', '))}</b>`);
-      }
-      if (!parsed.isValidComposition) {
-        errs.push(
-          `• Komposisi terbaca (${parsed.players.length}/15): ` +
-            `GKP ${parsed.counts[1]}/2, DEF ${parsed.counts[2]}/5, MID ${parsed.counts[3]}/5, FWD ${parsed.counts[4]}/3`
+      const raw = (ctx.match || '').trim();
+      if (!raw) {
+        await replyHtml(
+          ctx,
+          '📝 <b>Cara pakai /draft (skuad sebelum deadline):</b>\n' +
+            'Kirim 15 nama pemain dipisahkan koma atau baris baru (2 GKP, 5 DEF, 5 MID, 3 FWD). Bisa tambah kode klub (mis. <code>Gabriel ARS</code>) dan sisa bank opsional (<code>bank: 1.5</code>).\n\n' +
+            'Contoh:\n<code>/draft Verbruggen, Dubravka, Gabriel ARS, Muharemovic, De Cuyper, O\'Shea, Bogle, Odegaard, Rogers, Wirtz, Barnes, Gross, Haaland, Calvert-Lewin, Kusi-Asare, bank: 0.5</code>\n\n' +
+            '<i>Draft otomatis terhapus setelah deadline GW lewat, atau ketik <code>/cleardraft</code> kapan saja.</i>'
         );
+        return;
       }
-      await ctx.reply(
-        `❌ Draft skuad belum valid:\n${errs.join('\n')}\n\nPastikan total 15 pemain (2 GKP, 5 DEF, 5 MID, 3 FWD).`,
-        { parse_mode: 'HTML' }
+
+      const parsed = await parseDraftSquad(raw);
+      if (!parsed.ok) {
+        const errs = [];
+        if (parsed.notFound.length) {
+          errs.push(`• Tidak ditemukan: <b>${esc(parsed.notFound.join(', '))}</b>`);
+        }
+        if (parsed.duplicates.length) {
+          errs.push(`• Duplikat: <b>${esc(parsed.duplicates.join(', '))}</b>`);
+        }
+        if (!parsed.isValidComposition) {
+          errs.push(
+            `• Komposisi terbaca (${parsed.players.length}/15): ` +
+              `GKP ${parsed.counts[1]}/2, DEF ${parsed.counts[2]}/5, MID ${parsed.counts[3]}/5, FWD ${parsed.counts[4]}/3`
+          );
+        }
+        await replyHtml(
+          ctx,
+          `❌ Draft skuad belum valid:\n${errs.join('\n')}\n\nPastikan total 15 pemain (2 GKP, 5 DEF, 5 MID, 3 FWD). Jika nama pasaran salah posisi, tambahkan kode klub (mis. <code>Silva MCI</code>).`
+        );
+        return;
+      }
+
+      setUserDraft(ctx.from.id, {
+        targetGw: parsed.gwInfo.targetGw,
+        playerIds: parsed.players.map((p) => p.id),
+        bankTenths: parsed.bankTenths,
+      });
+
+      const summary = parsed.players.map((p) => `${p.webName} (${p.position})`).join(', ');
+      const bankNote =
+        parsed.bankTenths !== null
+          ? `\n💰 Bank draft: <b>£${(parsed.bankTenths / 10).toFixed(1)}m</b>`
+          : '';
+      await replyHtml(
+        ctx,
+        `✅ <b>Skuad Draft GW${parsed.gwInfo.targetGw} tersimpan!</b>${bankNote}\n\n` +
+          `📋 15 Pemain: <i>${esc(summary)}</i>\n\n` +
+          'Sekarang /myteam, /formation, /transfer, dan /chips akan menganalisis skuad draft kamu (otomatis reset setelah deadline GW lewat):',
+        { reply_markup: teamActionKeyboard() }
       );
-      return;
-    }
-
-    setUserDraft(ctx.from.id, {
-      targetGw: parsed.gwInfo.targetGw,
-      playerIds: parsed.players.map((p) => p.id),
-    });
-
-    const summary = parsed.players.map((p) => `${p.webName} (${p.position})`).join(', ');
-    await ctx.reply(
-      `✅ <b>Skuad Draft GW${parsed.gwInfo.targetGw} tersimpan!</b>\n\n` +
-        `📋 15 Pemain: <i>${esc(summary)}</i>\n\n` +
-        'Sekarang /myteam, /formation, /transfer, dan /chips akan menganalisis skuad draft kamu (otomatis reset setelah deadline GW lewat):',
-      { parse_mode: 'HTML', reply_markup: teamActionKeyboard() }
-    );
-  });
+    },
+    { lockUser: true }
+  );
 });
 
 bot.command('cleardraft', async (ctx) => {
@@ -250,98 +312,145 @@ bot.command('cleardraft', async (ctx) => {
 bot.command('captain', async (ctx) => {
   await safeRun(ctx, async () => {
     const data = await getCaptainPicks();
-    await ctx.reply(formatCaptainPicks(data), { parse_mode: 'HTML' });
+    await replyHtml(ctx, formatCaptainPicks(data));
   });
 });
 
 bot.command('diff', async (ctx) => {
   await safeRun(ctx, async () => {
     const data = await getDifferentialPicks(8);
-    await ctx.reply(formatDifferentials(data), { parse_mode: 'HTML' });
+    await replyHtml(ctx, formatDifferentials(data));
   });
 });
 
 bot.command('setteam', async (ctx) => {
-  await safeRun(ctx, async () => {
-    const raw = (ctx.match || '').trim();
-    const teamId = Number(raw);
-    if (!raw || !Number.isInteger(teamId) || teamId <= 0) {
-      await ctx.reply(
-        'Format salah. Ketik: <code>/setteam 123456</code>\n\n' +
-          '💡 <i>Cara cari Team ID: buka web FPL → tab <b>Points</b> → ambil angka di URL <code>/entry/ANGKA_INI/event/...</code></i>',
-        { parse_mode: 'HTML' }
+  await safeRun(
+    ctx,
+    async () => {
+      const raw = (ctx.match || '').trim();
+      const teamId = Number(raw);
+      if (!raw || !Number.isInteger(teamId) || teamId <= 0) {
+        await replyHtml(
+          ctx,
+          'Format salah. Ketik: <code>/setteam 123456</code>\n\n' +
+            '💡 <i>Cara cari Team ID: buka web FPL → tab <b>Points</b> → ambil angka di URL <code>/entry/ANGKA_INI/event/...</code></i>'
+        );
+        return;
+      }
+
+      const entry = await getManagerEntry(teamId);
+      const label = `${entry.name} (${entry.player_first_name} ${entry.player_last_name})`;
+      setUserTeam(ctx.from.id, teamId, label);
+
+      await replyHtml(
+        ctx,
+        `✅ Berhasil terhubung ke tim <b>${esc(label)}</b> (ID: <code>${teamId}</code>)!\n\n` +
+          'Sekarang kamu bisa langsung cek analisis tim kamu pakai tombol di bawah:',
+        { reply_markup: teamActionKeyboard() }
       );
-      return;
-    }
-
-    const entry = await getManagerEntry(teamId);
-    const label = `${entry.name} (${entry.player_first_name} ${entry.player_last_name})`;
-    setUserTeam(ctx.from.id, teamId, label);
-
-    await ctx.reply(
-      `✅ Berhasil terhubung ke tim <b>${esc(label)}</b> (ID: <code>${teamId}</code>)!\n\n` +
-        'Sekarang kamu bisa langsung cek analisis tim kamu pakai tombol di bawah:',
-      { parse_mode: 'HTML', reply_markup: teamActionKeyboard() }
-    );
-  });
+    },
+    { lockUser: true }
+  );
 });
 
-async function runTeamAnalysis(ctx, teamId, extra = {}) {
-  const draft = getUserDraft(ctx.from?.id);
-  return analyzeManagerTeam(teamId, { ...extra, draft });
+async function runTeamAnalysis(ctx, teamId, options = {}) {
+  return analyzeManagerTeam(teamId, {
+    ...options,
+    telegramUserId: ctx.from?.id ?? null,
+  });
 }
 
 bot.command('myteam', async (ctx) => {
-  await safeRun(ctx, async () => {
-    const teamId = await requireUserTeam(ctx);
-    if (!teamId) return;
-    const analysis = await runTeamAnalysis(ctx, teamId);
-    await ctx.reply(formatMyTeamOverview(analysis), {
-      parse_mode: 'HTML',
-      reply_markup: teamActionKeyboard(),
-    });
-  });
+  await safeRun(
+    ctx,
+    async () => {
+      const teamId = await requireUserTeam(ctx);
+      if (!teamId) return;
+      const analysis = await runTeamAnalysis(ctx, teamId, {
+        includeTransfers: true,
+        includeChips: true,
+      });
+      await replyHtml(ctx, formatMyTeamOverview(analysis), {
+        reply_markup: teamActionKeyboard(),
+      });
+    },
+    { lockUser: true }
+  );
 });
 
 bot.command('formation', async (ctx) => {
-  await safeRun(ctx, async () => {
-    const teamId = await requireUserTeam(ctx);
-    if (!teamId) return;
-    const analysis = await runTeamAnalysis(ctx, teamId);
-    await ctx.reply(formatFormationRecommendation(analysis), {
-      parse_mode: 'HTML',
-      reply_markup: teamActionKeyboard(),
-    });
-  });
+  await safeRun(
+    ctx,
+    async () => {
+      const teamId = await requireUserTeam(ctx);
+      if (!teamId) return;
+      const analysis = await runTeamAnalysis(ctx, teamId, {
+        includeTransfers: false,
+        includeChips: false,
+      });
+      await replyHtml(ctx, formatFormationRecommendation(analysis), {
+        reply_markup: teamActionKeyboard(),
+      });
+    },
+    { lockUser: true }
+  );
 });
 
 bot.command('transfer', async (ctx) => {
-  await safeRun(ctx, async () => {
-    const teamId = await requireUserTeam(ctx);
-    if (!teamId) return;
-    const ftArg = Number((ctx.match || '').trim());
-    const freeTransfers = Number.isInteger(ftArg) && ftArg >= 1 && ftArg <= 5 ? ftArg : null;
-    const analysis = await runTeamAnalysis(ctx, teamId, { freeTransfers });
-    await ctx.reply(formatTransferRecommendations(analysis), {
-      parse_mode: 'HTML',
-      reply_markup: teamActionKeyboard(),
-    });
-  });
+  await safeRun(
+    ctx,
+    async () => {
+      const teamId = await requireUserTeam(ctx);
+      if (!teamId) return;
+      const ftArg = Number((ctx.match || '').trim());
+      const freeTransfers = Number.isInteger(ftArg) && ftArg >= 1 && ftArg <= 5 ? ftArg : null;
+      const analysis = await runTeamAnalysis(ctx, teamId, {
+        freeTransfers,
+        includeTransfers: true,
+        includeChips: false,
+      });
+      await replyHtml(ctx, formatTransferRecommendations(analysis), {
+        reply_markup: teamActionKeyboard(),
+      });
+    },
+    { lockUser: true }
+  );
 });
 
 bot.command(['chips', 'powerup'], async (ctx) => {
-  await safeRun(ctx, async () => {
-    const teamId = await requireUserTeam(ctx);
-    if (!teamId) return;
-    const analysis = await runTeamAnalysis(ctx, teamId);
-    await ctx.reply(formatChipRecommendations(analysis), {
-      parse_mode: 'HTML',
-      reply_markup: teamActionKeyboard(),
-    });
-  });
+  await safeRun(
+    ctx,
+    async () => {
+      const teamId = await requireUserTeam(ctx);
+      if (!teamId) return;
+      const analysis = await runTeamAnalysis(ctx, teamId, {
+        includeTransfers: true,
+        includeChips: true,
+      });
+      await replyHtml(ctx, formatChipRecommendations(analysis), {
+        reply_markup: teamActionKeyboard(),
+      });
+    },
+    { lockUser: true }
+  );
 });
 
 bot.command('refresh', async (ctx) => {
+  const userId = String(ctx.from?.id ?? '');
+  if (ownerTelegramId && userId !== ownerTelegramId) {
+    await ctx.reply('⛔ Command /refresh hanya bisa dijalankan oleh pemilik bot.');
+    return;
+  }
+
+  const now = Date.now();
+  const elapsed = now - lastRefreshAt;
+  if (!ownerTelegramId && elapsed < REFRESH_COOLDOWN_MS) {
+    const waitSec = Math.ceil((REFRESH_COOLDOWN_MS - elapsed) / 1000);
+    await ctx.reply(`⏳ Cache baru saja diperbarui. Tunggu ${waitSec} detik lagi ya.`);
+    return;
+  }
+
+  lastRefreshAt = now;
   clearCache();
   await ctx.reply('🔄 Cache data FPL dibersihkan! Command berikutnya akan mengambil data terbaru dari server FPL.');
 });
@@ -351,83 +460,97 @@ bot.on('callback_query:data', async (ctx) => {
   const data = ctx.callbackQuery.data;
   await ctx.answerCallbackQuery().catch(() => {});
 
-  await safeRun(ctx, async () => {
-    if (data.startsWith('cb:top:')) {
-      const pos = data.split(':')[2] || 'ALL';
-      const res = await getTopPredictions(pos, 10);
-      await ctx.reply(formatTopPredictions(res), {
-        parse_mode: 'HTML',
-        reply_markup: positionFilterKeyboard(),
-      });
-      return;
-    }
+  await safeRun(
+    ctx,
+    async () => {
+      if (data.startsWith('cb:top:')) {
+        const pos = data.split(':')[2] || 'ALL';
+        const res = await getTopPredictions(pos, 10);
+        await replyHtml(ctx, formatTopPredictions(res), {
+          reply_markup: positionFilterKeyboard(),
+        });
+        return;
+      }
 
-    if (data === 'cb:captain') {
-      const res = await getCaptainPicks();
-      await ctx.reply(formatCaptainPicks(res), { parse_mode: 'HTML' });
-      return;
-    }
+      if (data === 'cb:captain') {
+        const res = await getCaptainPicks();
+        await replyHtml(ctx, formatCaptainPicks(res));
+        return;
+      }
 
-    if (data === 'cb:diff') {
-      const res = await getDifferentialPicks(8);
-      await ctx.reply(formatDifferentials(res), { parse_mode: 'HTML' });
-      return;
-    }
+      if (data === 'cb:diff') {
+        const res = await getDifferentialPicks(8);
+        await replyHtml(ctx, formatDifferentials(res));
+        return;
+      }
 
-    const teamId = await requireUserTeam(ctx);
-    if (!teamId) return;
-    const analysis = await runTeamAnalysis(ctx, teamId);
+      const teamId = await requireUserTeam(ctx);
+      if (!teamId) return;
 
-    if (data === 'cb:myteam') {
-      await ctx.reply(formatMyTeamOverview(analysis), {
-        parse_mode: 'HTML',
-        reply_markup: teamActionKeyboard(),
-      });
-    } else if (data === 'cb:formation') {
-      await ctx.reply(formatFormationRecommendation(analysis), {
-        parse_mode: 'HTML',
-        reply_markup: teamActionKeyboard(),
-      });
-    } else if (data === 'cb:transfer') {
-      await ctx.reply(formatTransferRecommendations(analysis), {
-        parse_mode: 'HTML',
-        reply_markup: teamActionKeyboard(),
-      });
-    } else if (data === 'cb:chips') {
-      await ctx.reply(formatChipRecommendations(analysis), {
-        parse_mode: 'HTML',
-        reply_markup: teamActionKeyboard(),
-      });
-    }
-  });
+      if (data === 'cb:myteam') {
+        const analysis = await runTeamAnalysis(ctx, teamId, {
+          includeTransfers: true,
+          includeChips: true,
+        });
+        await replyHtml(ctx, formatMyTeamOverview(analysis), {
+          reply_markup: teamActionKeyboard(),
+        });
+      } else if (data === 'cb:formation') {
+        const analysis = await runTeamAnalysis(ctx, teamId, {
+          includeTransfers: false,
+          includeChips: false,
+        });
+        await replyHtml(ctx, formatFormationRecommendation(analysis), {
+          reply_markup: teamActionKeyboard(),
+        });
+      } else if (data === 'cb:transfer') {
+        const analysis = await runTeamAnalysis(ctx, teamId, {
+          includeTransfers: true,
+          includeChips: false,
+        });
+        await replyHtml(ctx, formatTransferRecommendations(analysis), {
+          reply_markup: teamActionKeyboard(),
+        });
+      } else if (data === 'cb:chips') {
+        const analysis = await runTeamAnalysis(ctx, teamId, {
+          includeTransfers: true,
+          includeChips: true,
+        });
+        await replyHtml(ctx, formatChipRecommendations(analysis), {
+          reply_markup: teamActionKeyboard(),
+        });
+      }
+    },
+    { lockUser: true }
+  );
 });
 
 bot.catch((err) => {
   console.error('Unhandled Grammy error:', err);
 });
 
-// Register Telegram command menu hints
-bot.api
-  .setMyCommands([
-    { command: 'start', description: 'Menu utama & panduan bot' },
-    { command: 'gw', description: 'Prediksi top pemain GW ini' },
-    { command: 'player', description: 'Cek detail prediksi pemain (/player Salah)' },
-    { command: 'compare', description: 'Bandingkan 2 pemain (/compare Haaland vs Wirtz)' },
-    { command: 'captain', description: 'Rekomendasi Captain & Differential' },
-    { command: 'diff', description: 'Pemain Differential (ownership < 10%)' },
-    { command: 'setteam', description: 'Hubungkan FPL Team ID kamu' },
-    { command: 'draft', description: 'Input skuad Wildcard/transfer sebelum deadline' },
-    { command: 'cleardraft', description: 'Hapus skuad draft' },
-    { command: 'myteam', description: 'Analisis lengkap tim kamu GW ini' },
-    { command: 'formation', description: 'Rekomendasi formasi & Starting XI terbaik' },
-    { command: 'transfer', description: 'Rekomendasi jual/beli pemain' },
-    { command: 'chips', description: 'Rekomendasi pakai Power-Up / Chips' },
-    { command: 'refresh', description: 'Muat ulang data terbaru dari FPL' },
-  ])
-  .catch((err) => console.warn('Gagal set command list:', err.message));
+// Skip setMyCommands on Cloud Run cold starts (K_SERVICE) to avoid unnecessary startup latency / 429s
+if (!process.env.K_SERVICE && process.env.SKIP_SET_COMMANDS !== 'true') {
+  bot.api
+    .setMyCommands([
+      { command: 'start', description: 'Menu utama & panduan bot' },
+      { command: 'gw', description: 'Prediksi top pemain GW ini' },
+      { command: 'player', description: 'Cek detail prediksi pemain (/player Salah)' },
+      { command: 'compare', description: 'Bandingkan 2 pemain (/compare Haaland vs Wirtz)' },
+      { command: 'captain', description: 'Rekomendasi Captain & Differential' },
+      { command: 'diff', description: 'Pemain Differential (ownership < 10%)' },
+      { command: 'setteam', description: 'Hubungkan FPL Team ID kamu' },
+      { command: 'draft', description: 'Input skuad Wildcard/transfer sebelum deadline' },
+      { command: 'cleardraft', description: 'Hapus skuad draft' },
+      { command: 'myteam', description: 'Analisis lengkap tim kamu GW ini' },
+      { command: 'formation', description: 'Rekomendasi formasi & Starting XI terbaik' },
+      { command: 'transfer', description: 'Rekomendasi jual/beli pemain' },
+      { command: 'chips', description: 'Rekomendasi pakai Power-Up / Chips' },
+      { command: 'refresh', description: 'Muat ulang data terbaru dari FPL' },
+    ])
+    .catch((err) => console.warn('Gagal set command list:', err.message));
+}
 
-const webhookUrl = (process.env.WEBHOOK_URL || '').replace(/\/+$/, '');
-const webhookSecret = process.env.WEBHOOK_SECRET || undefined;
 const port = Number(process.env.PORT || 8080);
 
 if (webhookUrl) {

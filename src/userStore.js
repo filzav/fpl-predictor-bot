@@ -3,43 +3,85 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.resolve(__dirname, '..', 'data');
-const STORE_PATH = path.join(DATA_DIR, 'users.json');
+const DEFAULT_STORE_PATH = path.resolve(__dirname, '..', 'data', 'users.json');
 
-function ensureStore() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(STORE_PATH)) {
-    fs.writeFileSync(STORE_PATH, JSON.stringify({}, null, 2), 'utf8');
+let storePath = process.env.USER_STORE_PATH || DEFAULT_STORE_PATH;
+let memoryCache = null;
+
+function ensureStoreDir() {
+  const dir = path.dirname(storePath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
   }
 }
 
-function readAll() {
-  ensureStore();
+function loadFromDisk() {
+  ensureStoreDir();
+  if (!fs.existsSync(storePath)) {
+    return {};
+  }
+
+  const raw = fs.readFileSync(storePath, 'utf8');
+  if (!raw.trim()) return {};
+
   try {
-    const raw = fs.readFileSync(STORE_PATH, 'utf8');
-    return JSON.parse(raw || '{}');
-  } catch {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (err) {
+    // Preserve corrupt file instead of silently wiping user data
+    const backupPath = `${storePath}.corrupt.${Date.now()}`;
+    try {
+      fs.copyFileSync(storePath, backupPath);
+      console.error(`⚠️ users.json korup, backup disimpan ke ${backupPath}:`, err.message);
+    } catch {
+      console.error('⚠️ users.json korup dan gagal membuat backup:', err.message);
+    }
     return {};
   }
 }
 
+function readAll() {
+  if (memoryCache === null) {
+    memoryCache = loadFromDisk();
+  }
+  return memoryCache;
+}
+
 function writeAll(data) {
-  ensureStore();
-  fs.writeFileSync(STORE_PATH, JSON.stringify(data, null, 2), 'utf8');
+  ensureStoreDir();
+  memoryCache = data;
+
+  const tmpPath = `${storePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
+  fs.renameSync(tmpPath, storePath);
+}
+
+/**
+ * Test helper to isolate userStore onto a temporary path.
+ */
+export function _configureStorePathForTests(customPath) {
+  storePath = customPath || DEFAULT_STORE_PATH;
+  memoryCache = null;
 }
 
 export function setUserTeam(telegramUserId, teamId, managerName = '') {
   const users = readAll();
   const key = String(telegramUserId);
   const existing = users[key] || {};
-  users[key] = {
+  const numericTeamId = Number(teamId);
+
+  // Clear old draft if user switches to a different FPL Team ID
+  const nextRecord = {
     ...existing,
-    teamId: Number(teamId),
+    teamId: numericTeamId,
     managerName,
     updatedAt: new Date().toISOString(),
   };
+  if (existing.teamId && existing.teamId !== numericTeamId) {
+    delete nextRecord.draft;
+  }
+
+  users[key] = nextRecord;
   writeAll(users);
 }
 
@@ -52,7 +94,7 @@ export function setUserDraft(telegramUserId, { targetGw, playerIds, bankTenths =
     draft: {
       targetGw: Number(targetGw),
       playerIds: playerIds.map(Number),
-      bankTenths: bankTenths !== null ? Number(bankTenths) : null,
+      bankTenths: bankTenths !== null && bankTenths !== undefined ? Number(bankTenths) : null,
       updatedAt: new Date().toISOString(),
     },
   };
@@ -83,12 +125,7 @@ export function getUserDraft(telegramUserId, currentTargetGw) {
 }
 
 export function getUserTeam(telegramUserId) {
+  if (telegramUserId === null || telegramUserId === undefined) return null;
   const users = readAll();
   return users[String(telegramUserId)] || null;
-}
-
-export function removeUserTeam(telegramUserId) {
-  const users = readAll();
-  delete users[String(telegramUserId)];
-  writeAll(users);
 }
