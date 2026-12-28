@@ -29,8 +29,9 @@ export function registerTeamCommands(
         if (!raw || !Number.isInteger(teamId) || teamId <= 0) {
           await replyHtml(
             ctx,
-            'Format salah. Ketik: <code>/setteam 123456</code>\n\n' +
-              '💡 <i>Cara cari Team ID: buka web FPL → tab <b>Points</b> → ambil angka di URL <code>/entry/ANGKA_INI/event/...</code></i>'
+            '❌ <b>Format salah</b>\nKetik: <code>/setteam 123456</code>\n\n' +
+              '<blockquote>💡 <b>Cara cari Team ID:</b>\n' +
+              'Buka web FPL → tab <b>Points</b> → ambil angka di URL <code>/entry/ANGKA_INI/event/...</code></blockquote>'
           );
           return;
         }
@@ -43,8 +44,8 @@ export function registerTeamCommands(
 
         await replyHtml(
           ctx,
-          `✅ Berhasil terhubung ke tim <b>${esc(label)}</b> (ID: <code>${teamId}</code>)!\n\n` +
-            'Sekarang kamu bisa langsung cek analisis tim kamu pakai tombol di bawah:',
+          `✅ Berhasil terhubung ke tim <b>${esc(label)}</b>\n🆔 Team ID: <code>${teamId}</code>\n\n` +
+            '<i>Pilih analisis tim kamu di bawah 👇</i>',
           { reply_markup: teamActionKeyboard() }
         );
       },
@@ -63,10 +64,10 @@ export function registerTeamCommands(
         if (!raw) {
           await replyHtml(
             ctx,
-            '📝 <b>Cara pakai /draft (skuad sebelum deadline):</b>\n' +
-              'Kirim 15 nama pemain dipisahkan koma atau baris baru (2 GKP, 5 DEF, 5 MID, 3 FWD). Bisa tambah kode klub (mis. <code>Gabriel ARS</code>) dan sisa bank opsional (<code>bank: 1.5</code>).\n\n' +
-              'Contoh:\n<code>/draft Verbruggen, Dubravka, Gabriel ARS, Muharemovic, De Cuyper, O\'Shea, Bogle, Odegaard, Rogers, Wirtz, Barnes, Gross, Haaland, Calvert-Lewin, Kusi-Asare, bank: 0.5</code>\n\n' +
-              '<i>Draft otomatis terhapus setelah deadline GW lewat, atau ketik <code>/cleardraft</code> kapan saja.</i>'
+            '📝 <b>Cara pakai /draft (skuad sebelum deadline)</b>\n' +
+              'Kirim 15 nama pemain dipisahkan koma atau baris baru (2 GKP, 5 DEF, 5 MID, 3 FWD). Bisa tambah kode klub (<code>Gabriel ARS</code>) dan sisa bank (<code>bank: 1.5</code>).\n\n' +
+              '<blockquote><code>/draft Verbruggen, Dubravka, Gabriel ARS, Muharemovic, De Cuyper, O\'Shea, Bogle, Odegaard, Rogers, Wirtz, Barnes, Gross, Haaland, Calvert-Lewin, Kusi-Asare, bank: 0.5</code></blockquote>\n\n' +
+              '<i>Otomatis terhapus setelah deadline GW lewat, atau ketik <code>/cleardraft</code> kapan saja.</i>'
           );
           return;
         }
@@ -83,12 +84,13 @@ export function registerTeamCommands(
           if (!parsed.isValidComposition) {
             errs.push(
               `• Komposisi terbaca (${parsed.players.length}/15): ` +
-                `GKP ${parsed.counts[1]}/2, DEF ${parsed.counts[2]}/5, MID ${parsed.counts[3]}/5, FWD ${parsed.counts[4]}/3`
+                `GKP ${parsed.counts[1]}/2 · DEF ${parsed.counts[2]}/5 · MID ${parsed.counts[3]}/5 · FWD ${parsed.counts[4]}/3`
             );
           }
           await replyHtml(
             ctx,
-            `❌ Draft skuad belum valid:\n${errs.join('\n')}\n\nPastikan total 15 pemain (2 GKP, 5 DEF, 5 MID, 3 FWD). Jika nama pasaran salah posisi, tambahkan kode klub (mis. <code>Silva MCI</code>).`
+            `❌ <b>Draft skuad belum valid</b>\n<blockquote>${errs.join('\n')}</blockquote>\n\n` +
+              'Pastikan total 15 pemain (2 GKP, 5 DEF, 5 MID, 3 FWD). Jika nama pasaran salah posisi, tambahkan kode klub (mis. <code>Silva MCI</code>).'
           );
           return;
         }
@@ -109,8 +111,8 @@ export function registerTeamCommands(
         await replyHtml(
           ctx,
           `✅ <b>Skuad Draft GW${parsed.gwInfo.targetGw} tersimpan!</b>${bankNote}\n\n` +
-            `📋 15 Pemain: <i>${esc(summary)}</i>\n\n` +
-            'Sekarang /myteam, /formation, /transfer, dan /chips akan menganalisis skuad draft kamu (otomatis reset setelah deadline GW lewat):',
+            `<blockquote>📋 ${esc(summary)}</blockquote>\n\n` +
+            '<i>Pilih menu di bawah untuk langsung analisis skuad draft kamu 👇</i>',
           { reply_markup: teamActionKeyboard() }
         );
       },
@@ -138,7 +140,7 @@ export function registerTeamCommands(
           includeChips: true,
         });
         await replyHtml(ctx, formatMyTeamOverview(analysis), {
-          reply_markup: teamActionKeyboard(),
+          reply_markup: teamActionKeyboard('myteam'),
         });
       },
       { lockUser: true }
@@ -156,7 +158,7 @@ export function registerTeamCommands(
           includeChips: false,
         });
         await replyHtml(ctx, formatFormationRecommendation(analysis), {
-          reply_markup: teamActionKeyboard(),
+          reply_markup: teamActionKeyboard('formation'),
         });
       },
       { lockUser: true }
@@ -177,7 +179,7 @@ export function registerTeamCommands(
           includeChips: false,
         });
         await replyHtml(ctx, formatTransferRecommendations(analysis), {
-          reply_markup: teamActionKeyboard(),
+          reply_markup: teamActionKeyboard('transfer'),
         });
       },
       { lockUser: true }
@@ -195,7 +197,7 @@ export function registerTeamCommands(
           includeChips: true,
         });
         await replyHtml(ctx, formatChipRecommendations(analysis), {
-          reply_markup: teamActionKeyboard(),
+          reply_markup: teamActionKeyboard('chips'),
         });
       },
       { lockUser: true }

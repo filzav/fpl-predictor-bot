@@ -8,7 +8,7 @@ const MAX_TG_LEN = 4000;
  */
 
 /**
- * Create shared runtime helpers (HTML reply guard, rate limiting, locks, team lookup).
+ * Create shared runtime helpers (HTML reply/edit guard, typing indicator, rate limiting, locks, team lookup).
  * @param {{ ownerTelegramId?: string, userCooldownMs?: number, refreshCooldownMs?: number }} [config]
  */
 export function createBotRuntime({
@@ -23,16 +23,55 @@ export function createBotRuntime({
   let lastRefreshAt = 0;
 
   /**
+   * @param {string} text
+   * @returns {string}
+   */
+  function truncateHtml(text) {
+    return text.length <= MAX_TG_LEN
+      ? text
+      : `${text.slice(0, MAX_TG_LEN - 40)}\n\n<i>...(pesan dipotong)</i>`;
+  }
+
+  /**
+   * Send a new HTML message respecting Telegram's 4096-character limit.
    * @param {import('grammy').Context} ctx
    * @param {string} text
    * @param {Record<string, unknown>} [extra]
    */
   async function replyHtml(ctx, text, extra = {}) {
-    const safeText =
-      text.length <= MAX_TG_LEN
-        ? text
-        : `${text.slice(0, MAX_TG_LEN - 40)}\n\n<i>...(pesan dipotong)</i>`;
+    return ctx.reply(truncateHtml(text), { parse_mode: 'HTML', ...extra });
+  }
+
+  /**
+   * Edit the current callback message in-place (clean mini-app feel, no chat spam!).
+   * Gracefully ignores "message is not modified" and falls back to replyHtml if editing fails.
+   * @param {import('grammy').Context} ctx
+   * @param {string} text
+   * @param {Record<string, unknown>} [extra]
+   */
+  async function editOrReplyHtml(ctx, text, extra = {}) {
+    const safeText = truncateHtml(text);
+    if (ctx.callbackQuery?.message) {
+      try {
+        return await ctx.editMessageText(safeText, { parse_mode: 'HTML', ...extra });
+      } catch (/** @type {any} */ err) {
+        const desc = String(err?.description || err?.message || '');
+        if (desc.includes('message is not modified')) {
+          return undefined;
+        }
+      }
+    }
     return ctx.reply(safeText, { parse_mode: 'HTML', ...extra });
+  }
+
+  /**
+   * Show subtle "typing..." indicator on mobile while fetching FPL API data.
+   * @param {import('grammy').Context} ctx
+   */
+  async function sendTyping(ctx) {
+    if (!ctx.callbackQuery) {
+      await ctx.replyWithChatAction('typing').catch(() => {});
+    }
   }
 
   /**
@@ -42,12 +81,14 @@ export function createBotRuntime({
   async function requireUserTeam(ctx) {
     const saved = getUserTeam(ctx.from?.id);
     if (!saved) {
-      await replyHtml(
+      await editOrReplyHtml(
         ctx,
-        'ℹ️ Kamu belum menghubungkan FPL Team ID.\n\n' +
-          'Ketik: <code>/setteam TEAM_ID</code>\n' +
-          'Contoh: <code>/setteam 123456</code>\n\n' +
-          '💡 <i>Cara cari Team ID: buka web FPL → klik tab <b>Points</b> → lihat angka di URL: <code>fantasy.premierleague.com/entry/<b>ANGKA_INI</b>/event/...</code></i>'
+        '🔗 <b>Belum Ada Tim Terhubung</b>\n\n' +
+          'Hubungkan FPL Team ID kamu dulu:\n' +
+          '<code>/setteam 123456</code>\n\n' +
+          '<blockquote>💡 <b>Cara cari Team ID:</b>\n' +
+          'Buka web FPL → tab <b>Points</b> → salin angka di URL:\n' +
+          '<code>fantasy.premierleague.com/entry/<b>ANGKA_INI</b>/event/...</code></blockquote>'
       );
       return null;
     }
@@ -57,9 +98,9 @@ export function createBotRuntime({
   /**
    * @param {import('grammy').Context} ctx
    * @param {() => Promise<void>} fn
-   * @param {{ lockUser?: boolean }} [options]
+   * @param {{ lockUser?: boolean, showTyping?: boolean }} [options]
    */
-  async function safeRun(ctx, fn, { lockUser = false } = {}) {
+  async function safeRun(ctx, fn, { lockUser = false, showTyping = true } = {}) {
     const userId = ctx.from?.id ? String(ctx.from.id) : null;
 
     if (userId) {
@@ -81,6 +122,9 @@ export function createBotRuntime({
     }
 
     try {
+      if (showTyping) {
+        await sendTyping(ctx);
+      }
       await fn();
     } catch (/** @type {any} */ err) {
       console.error('Bot error:', err);
@@ -139,6 +183,8 @@ export function createBotRuntime({
 
   return {
     replyHtml,
+    editOrReplyHtml,
+    sendTyping,
     requireUserTeam,
     safeRun,
     runTeamAnalysis,

@@ -87,11 +87,20 @@ function setupE2EBot({ ownerTelegramId = '777', userCooldownMs = 0, refreshCoold
   });
 
   const lastMessage = () => {
-    const msgs = apiCalls.filter((c) => c.method === 'sendMessage');
+    const msgs = apiCalls.filter(
+      (c) => c.method === 'sendMessage' || c.method === 'editMessageText'
+    );
     return msgs[msgs.length - 1]?.payload || null;
   };
 
-  return { bot, apiCalls, lastMessage };
+  const lastMethod = () => {
+    const msgs = apiCalls.filter(
+      (c) => c.method === 'sendMessage' || c.method === 'editMessageText'
+    );
+    return msgs[msgs.length - 1]?.method || null;
+  };
+
+  return { bot, apiCalls, lastMessage, lastMethod };
 }
 
 test('E2E: full Telegram command & inline callback user journey', async () => {
@@ -107,17 +116,20 @@ test('E2E: full Telegram command & inline callback user journey', async () => {
     global.fetch = mockFetch;
     clearCache();
 
-    const { bot, lastMessage } = setupE2EBot({ ownerTelegramId: '777', userCooldownMs: 0 });
+    const { bot, apiCalls, lastMessage, lastMethod } = setupE2EBot({ ownerTelegramId: '777', userCooldownMs: 0 });
 
     // 1. /start
     await bot.handleUpdate(makeMessageUpdate(777, '/start'));
     assert.match(lastMessage().text, /FPL Predictor/);
     assert.ok(lastMessage().reply_markup?.inline_keyboard?.length > 0);
 
-    // 2. /gw DEF
+    // 2. /gw DEF (verifies typing indicator + active DEF tab button)
     await bot.handleUpdate(makeMessageUpdate(777, '/gw DEF'));
+    assert.ok(apiCalls.some((c) => c.method === 'sendChatAction' && c.payload.action === 'typing'));
     assert.match(lastMessage().text, /GW17 \(DEF\)/);
     assert.match(lastMessage().text, /De Cuyper/);
+    const filterButtons = lastMessage().reply_markup.inline_keyboard.flat().map((b) => b.text);
+    assert.ok(filterButtons.includes('• DEF •'));
 
     // 3. /player Odegaard (accent-insensitive)
     await bot.handleUpdate(makeMessageUpdate(777, '/player Odegaard'));
@@ -125,7 +137,8 @@ test('E2E: full Telegram command & inline callback user journey', async () => {
 
     // 4. /compare Haaland vs Wirtz & self-compare
     await bot.handleUpdate(makeMessageUpdate(777, '/compare Haaland vs Wirtz'));
-    assert.match(lastMessage().text, /Compare Pemain — GW17/);
+    assert.match(lastMessage().text, /Compare — GW17/);
+    assert.match(lastMessage().text, /<pre>/);
     assert.match(lastMessage().text, /Haaland/);
     assert.match(lastMessage().text, /Wirtz/);
 
@@ -134,7 +147,7 @@ test('E2E: full Telegram command & inline callback user journey', async () => {
 
     // 5. /myteam before /setteam prompts linking
     await bot.handleUpdate(makeMessageUpdate(777, '/myteam'));
-    assert.match(lastMessage().text, /belum menghubungkan FPL Team ID/);
+    assert.match(lastMessage().text, /Belum Ada Tim Terhubung/);
 
     // 6. /setteam invalid & valid
     await bot.handleUpdate(makeMessageUpdate(777, '/setteam abc'));
@@ -153,21 +166,23 @@ test('E2E: full Telegram command & inline callback user journey', async () => {
     assert.match(lastMessage().text, /Skuad Draft GW17 tersimpan/);
     assert.match(lastMessage().text, /£1.5m/);
 
-    // 8. /formation uses draft & skips /history/ fetch
+    // 8. /formation uses draft, skips /history/, and highlights active Formasi tab
     hitUrls.length = 0;
     await bot.handleUpdate(makeMessageUpdate(777, '/formation'));
-    assert.match(lastMessage().text, /Sumber: Skuad Draft GW17/);
+    assert.match(lastMessage().text, /Skuad Draft GW17/);
     assert.match(lastMessage().text, /Verbruggen/);
     assert.equal(hitUrls.some((u) => u.includes('/history/')), false);
+    const teamButtons = lastMessage().reply_markup.inline_keyboard.flat().map((b) => b.text);
+    assert.ok(teamButtons.includes('• 📐 Formasi •'));
 
     // 9. /transfer 2
     await bot.handleUpdate(makeMessageUpdate(777, '/transfer 2'));
     assert.match(lastMessage().text, /FT: <b>2<\/b>/);
-    assert.match(lastMessage().text, /Bank: <b>£1.5m<\/b>/);
+    assert.match(lastMessage().text, /£1.5m/);
 
     // 10. /chips
     await bot.handleUpdate(makeMessageUpdate(777, '/chips'));
-    assert.match(lastMessage().text, /Rekomendasi Power-Up \/ Chips — GW17/);
+    assert.match(lastMessage().text, /Power-Up &amp; Chips — GW17/);
     assert.match(lastMessage().text, /bboost \(GW1\)/);
 
     // 11. /cleardraft reverts back to public GW16 squad
@@ -177,15 +192,23 @@ test('E2E: full Telegram command & inline callback user journey', async () => {
     await bot.handleUpdate(makeMessageUpdate(777, '/formation'));
     assert.match(lastMessage().text, /Skuad terkunci GW16/);
 
-    // 12. Inline button callback_query: cb:captain, cb:diff, cb:myteam
+    // 12. Inline button callback_query edits message IN-PLACE (no chat spam!)
     await bot.handleUpdate(makeCallbackUpdate(777, 'cb:captain'));
+    assert.equal(lastMethod(), 'editMessageText');
     assert.match(lastMessage().text, /Rekomendasi Captain — GW17/);
 
     await bot.handleUpdate(makeCallbackUpdate(777, 'cb:diff'));
+    assert.equal(lastMethod(), 'editMessageText');
     assert.match(lastMessage().text, /Pemain Differential — GW17/);
 
     await bot.handleUpdate(makeCallbackUpdate(777, 'cb:myteam'));
+    assert.equal(lastMethod(), 'editMessageText');
     assert.match(lastMessage().text, /FDE/);
+
+    // 13. Home button (cb:menu) returns to main menu in-place
+    await bot.handleUpdate(makeCallbackUpdate(777, 'cb:menu'));
+    assert.equal(lastMethod(), 'editMessageText');
+    assert.match(lastMessage().text, /FPL Predictor &amp; Strategist/);
   } finally {
     global.fetch = origFetch;
     clearCache();

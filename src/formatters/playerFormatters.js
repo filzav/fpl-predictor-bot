@@ -1,9 +1,21 @@
-import { esc, fdrBadge, formatDeadline } from './shared.js';
+import { esc, fdrBadge, fdrLabel, formatDeadline, rankIcon } from './shared.js';
 
 /**
  * @typedef {import('../types.js').GameweekInfo} GameweekInfo
  * @typedef {import('../types.js').PlayerPrediction} PlayerPrediction
  */
+
+/**
+ * Truncate & pad a string cleanly for narrow mobile <pre> tables.
+ * @param {string} str
+ * @param {number} width
+ * @param {'left' | 'right'} [align]
+ * @returns {string}
+ */
+function cell(str, width, align = 'left') {
+  const s = str.length > width ? `${str.slice(0, width - 1)}…` : str;
+  return align === 'right' ? s.padStart(width, ' ') : s.padEnd(width, ' ');
+}
 
 /**
  * @param {{ gwInfo: GameweekInfo, position: string, players: PlayerPrediction[] }} params
@@ -12,30 +24,33 @@ import { esc, fdrBadge, formatDeadline } from './shared.js';
 export function formatTopPredictions({ gwInfo, position, players }) {
   const posLabel = position === 'ALL' ? 'Semua Posisi' : position;
   const deadline = formatDeadline(gwInfo.targetEvent);
+  const banner = gwInfo.isSeasonOver
+    ? '<blockquote>🏁 Musim FPL telah selesai — menampilkan statistik akhir GW terakhir.</blockquote>'
+    : deadline
+      ? `<blockquote>⏰ Deadline GW${gwInfo.targetGw}: <b>${esc(deadline)}</b></blockquote>`
+      : '';
+
   const lines = [
-    `⚽ <b>Prediksi Top Pemain — GW${gwInfo.targetGw} (${esc(posLabel)})</b>`,
-    gwInfo.isSeasonOver
-      ? '🏁 <i>Musim FPL telah selesai — menampilkan statistik akhir GW terakhir.</i>'
-      : deadline
-        ? `⏰ Deadline: ${esc(deadline)}`
-        : '',
+    `⚽ <b>Top Prediksi — GW${gwInfo.targetGw} (${esc(posLabel)})</b>`,
+    banner,
     '',
-  ];
+  ].filter((l, idx) => idx !== 1 || Boolean(l));
 
   if (!players.length) {
     lines.push('Belum ada data pemain tersedia untuk filter ini.');
-    return lines.filter(Boolean).join('\n');
+    return lines.join('\n');
   }
 
   players.forEach((p, idx) => {
     const dgwTag = p.isDGW ? ' 🔥DGW' : '';
+    const statusTag = p.playProb < 1 ? ` · ${esc(p.statusLabel)}` : '';
     lines.push(
-      `${idx + 1}. ${p.statusEmoji} <b>${esc(p.webName)}</b> (${esc(p.teamShort)} • ${p.position} • ${p.price})${dgwTag}\n` +
-        `   📊 <b>${p.xP} xP</b> (3GW: ${p.xP3}) | ${fdrBadge(p.avgFdr)} ${esc(p.fixturesLabel)} | Form: ${p.form}`
+      `${rankIcon(idx)} <b>${esc(p.webName)}</b> · ${esc(p.teamShort)} ${p.position} · ${p.price}${dgwTag}\n` +
+        `    <b>${p.xP} xP</b> (3GW ${p.xP3}) · ${fdrBadge(p.avgFdr)} ${esc(p.fixturesLabel)} · Form ${p.form}${statusTag}`
     );
   });
 
-  lines.push('', '💡 Ketik <code>/player nama</code> untuk detail lengkap pemain.');
+  lines.push('', '<i>💡 Detail pemain: <code>/player nama</code> · Bandingkan: <code>/compare A vs B</code></i>');
   return lines.join('\n');
 }
 
@@ -45,11 +60,15 @@ export function formatTopPredictions({ gwInfo, position, players }) {
  */
 export function formatPlayerDetail({ gwInfo, matches }) {
   if (!matches.length) {
-    return '❌ Pemain tidak ditemukan. Coba ketik nama belakangnya, contoh: <code>/player Salah</code> atau <code>/player Gabriel ARS</code>.';
+    return (
+      '❌ <b>Pemain tidak ditemukan</b>\n' +
+      'Coba ketik nama belakang atau tambah kode klub:\n' +
+      '<code>/player Salah</code> · <code>/player Gabriel ARS</code>'
+    );
   }
 
   const p = matches[0];
-  let verdict = 'HOLD / Pantau';
+  let verdict = '⚖️ HOLD / Pantau';
   if (p.playProb === 0 || p.isBGW) verdict = '🔴 JUAL / CADANGKAN';
   else if (p.xP >= 7.0) verdict = '🔥 WAJIB PUNYA / KANDIDAT CAPTAIN';
   else if (p.xP3 >= 15.0) verdict = '🟢 LAYAK BELI / HOLD KUAT';
@@ -57,24 +76,23 @@ export function formatPlayerDetail({ gwInfo, matches }) {
 
   const scheduleLines = (p.next5Schedule || []).map(
     (s) =>
-      `  • GW${s.gw}: ${fdrBadge(s.avgFdr)} ${esc(s.labels.join(', '))}${s.count >= 2 ? ' 🔥DGW' : ''}`
+      `• <b>GW${s.gw}</b>  ${fdrBadge(s.avgFdr)} ${esc(s.labels.join(', '))} <i>(${s.count ? `FDR ${s.avgFdr}` : 'BLANK'})</i>${s.count >= 2 ? ' 🔥DGW' : ''}`
   );
 
   const lines = [
-    `🔎 <b>Analisis Pemain — GW${gwInfo.targetGw}</b>`,
-    `<b>${esc(p.fullName)}</b> (${esc(p.teamName)} • ${p.position})`,
-    `${p.statusEmoji} Status: <b>${esc(p.statusLabel)}</b>${p.news ? ` — <i>${esc(p.news)}</i>` : ''}`,
+    `🔎 <b>${esc(p.fullName)}</b>`,
+    `${esc(p.teamName)} · ${p.position} · <b>${p.price}</b> · Own ${p.ownership}%`,
+    `${p.statusEmoji} Status: <b>${esc(p.statusLabel)}</b>${p.news ? `\n<i>${esc(p.news)}</i>` : ''}`,
     '',
-    `💰 Harga: <b>${p.price}</b> | 👥 Ownership: <b>${p.ownership}%</b>`,
-    `🎯 Prediksi GW${gwInfo.targetGw}: <b>${p.xP} xP</b> | 3 GW ke depan: <b>${p.xP3} xP</b>`,
-    `📈 Form: <b>${p.form}</b> | PPG: <b>${p.ppg}</b> | Total Poin: <b>${p.totalPoints}</b>`,
-    `⚡ xGI/90: <b>${p.xGI90}</b> (xG: ${p.xG90}, xA: ${p.xA90}) | ICT: <b>${p.ictIndex}</b>`,
-    `⏱️ Menit: <b>${p.minutes}'</b> (Nailed: ${Math.round(p.nailedness * 100)}%)`,
+    `<blockquote>🎯 <b>GW${gwInfo.targetGw}: ${p.xP} xP</b>  |  📆 <b>3 GW: ${p.xP3} xP</b>\n🧭 Verdict: <b>${verdict}</b></blockquote>`,
     '',
-    `📅 <b>Jadwal 5 GW ke Depan:</b>`,
+    '<b>📊 Statistik Utama</b>',
+    `• Form: <b>${p.form}</b> · PPG: <b>${p.ppg}</b> · Total: <b>${p.totalPoints} pts</b>`,
+    `• xGI/90: <b>${p.xGI90}</b> <i>(xG ${p.xG90}, xA ${p.xA90})</i> · ICT: <b>${p.ictIndex}</b>`,
+    `• Menit: <b>${p.minutes}'</b> · Nailedness: <b>${Math.round(p.nailedness * 100)}%</b>`,
+    '',
+    '<b>📅 Jadwal 5 GW ke Depan</b>',
     ...scheduleLines,
-    '',
-    `🧭 <b>Verdict:</b> ${verdict}`,
   ];
 
   if (matches.length > 1) {
@@ -96,24 +114,26 @@ export function formatCaptainPicks({ gwInfo, mainPicks, diffPicks }) {
   const lines = [
     `©️ <b>Rekomendasi Captain — GW${gwInfo.targetGw}</b>`,
     '',
-    '🏆 <b>Pilihan Utama (Aman & Ceiling Tinggi):</b>',
+    '<b>🏆 Pilihan Utama (Aman &amp; Ceiling Tinggi)</b>',
   ];
 
   mainPicks.forEach((p, idx) => {
-    const tag = idx === 0 ? '👑' : idx === 1 ? '🥈' : `${idx + 1}.`;
+    const tag = idx === 0 ? '👑' : rankIcon(idx);
     lines.push(
-      `${tag} <b>${esc(p.webName)}</b> (${esc(p.teamShort)} • ${p.price})${p.isDGW ? ' 🔥DGW' : ''}\n` +
-        `   📊 <b>${p.xP} xP</b> (2x = ${(p.xP * 2).toFixed(1)}) | ${fdrBadge(p.avgFdr)} ${esc(p.fixturesLabel)} | Own: ${p.ownership}%`
+      `${tag} <b>${esc(p.webName)}</b> · ${esc(p.teamShort)} · ${p.price}${p.isDGW ? ' 🔥DGW' : ''}\n` +
+        `    <b>${p.xP} xP</b> (2x = ${(p.xP * 2).toFixed(1)}) · ${fdrBadge(p.avgFdr)} ${esc(p.fixturesLabel)} · Own ${p.ownership}%`
     );
   });
 
   if (diffPicks.length) {
-    lines.push('', '🎯 <b>Opsi Differential Captain (Own &lt; 15%):</b>');
-    diffPicks.forEach((p) => {
-      lines.push(
-        `• <b>${esc(p.webName)}</b> (${esc(p.teamShort)}) — <b>${p.xP} xP</b> | ${esc(p.fixturesLabel)} | Own: ${p.ownership}%`
-      );
-    });
+    const diffLines = diffPicks.map(
+      (p) =>
+        `• <b>${esc(p.webName)}</b> (${esc(p.teamShort)}) — <b>${p.xP} xP</b> · ${esc(p.fixturesLabel)} · Own ${p.ownership}%`
+    );
+    lines.push(
+      '',
+      `<blockquote>🎯 <b>Opsi Differential Captain (Own &lt; 15%)</b>\n${diffLines.join('\n')}</blockquote>`
+    );
   }
 
   return lines.join('\n');
@@ -125,15 +145,15 @@ export function formatCaptainPicks({ gwInfo, mainPicks, diffPicks }) {
  */
 export function formatDifferentials({ gwInfo, players }) {
   const lines = [
-    `💎 <b>Pemain Differential — GW${gwInfo.targetGw} (Ownership &lt; 10%)</b>`,
-    '<i>Cocok buat ngejar poin di mini-league!</i>',
+    `💎 <b>Pemain Differential — GW${gwInfo.targetGw}</b>`,
+    '<blockquote>Ownership &lt; 10% &amp; menit main terjaga — cocok buat ngejar poin di mini-league.</blockquote>',
     '',
   ];
 
   players.forEach((p, idx) => {
     lines.push(
-      `${idx + 1}. <b>${esc(p.webName)}</b> (${esc(p.teamShort)} • ${p.position} • ${p.price})\n` +
-        `   📊 <b>${p.xP} xP</b> (3GW: ${p.xP3}) | ${fdrBadge(p.avgFdr)} ${esc(p.fixturesLabel)} | Own: ${p.ownership}%`
+      `${rankIcon(idx)} <b>${esc(p.webName)}</b> · ${esc(p.teamShort)} ${p.position} · ${p.price}\n` +
+        `    <b>${p.xP} xP</b> (3GW ${p.xP3}) · ${fdrBadge(p.avgFdr)} ${esc(p.fixturesLabel)} · Own ${p.ownership}%`
     );
   });
 
@@ -161,7 +181,7 @@ export function formatPlayerComparison(comp) {
     if (comp.samePlayer) {
       return (
         `ℹ️ Kedua input mengarah ke pemain yang sama: <b>${esc(comp.samePlayer.webName)}</b> (${esc(comp.samePlayer.teamShort)}).\n` +
-        'Jika ada pemain dengan nama belakang sama, tambahkan kode klub, contoh: <code>/compare Silva MCI vs Silva FUL</code>.'
+        'Jika nama belakangnya sama, tambahkan kode klub: <code>/compare Silva MCI vs Silva FUL</code>.'
       );
     }
     const missing = [comp.missingA, comp.missingB]
@@ -169,61 +189,71 @@ export function formatPlayerComparison(comp) {
       .map((m) => `<b>${esc(m)}</b>`);
     return (
       `❌ Pemain tidak ditemukan: ${missing.join(', ')}.\n` +
-      'Contoh pemakaian: <code>/compare Haaland vs Salah</code> atau <code>/compare Wirtz, Barnes</code>'
+      'Contoh: <code>/compare Haaland vs Wirtz</code> atau <code>/compare Silva MCI vs Silva FUL</code>'
     );
   }
 
   const { gwInfo, a, b, gwWinner, horizonWinner, valueWinner, overallWinner } = comp;
 
   /**
-   * @param {number} valA
-   * @param {number} valB
+   * @param {string} label
+   * @param {string} valA
+   * @param {string} valB
+   * @param {number} numA
+   * @param {number} numB
    * @param {boolean} [higherIsBetter]
-   * @returns {[string, string]}
+   * @param {boolean} [showWinner]
    */
-  const mark = (valA, valB, higherIsBetter = true) => {
-    if (valA === valB) return ['', ''];
-    const aWins = higherIsBetter ? valA > valB : valA < valB;
-    return aWins ? [' 🏆', ''] : ['', ' 🏆'];
+  const row = (label, valA, valB, numA, numB, higherIsBetter = true, showWinner = true) => {
+    const aWin = showWinner && numA !== numB && (higherIsBetter ? numA > numB : numA < numB);
+    const bWin = showWinner && numA !== numB && (higherIsBetter ? numB > numA : numB < numA);
+    const colA = cell(`${aWin ? '★' : ' '}${valA}`, 10, 'right');
+    const colB = cell(`${valB}${bWin ? '★' : ' '}`, 10, 'left');
+    return `${cell(label, 10)} ${colA} │ ${colB}`;
   };
 
-  const [xpA, xpB] = mark(a.xP, b.xP);
-  const [xp3A, xp3B] = mark(a.xP3, b.xP3);
-  const [formA, formB] = mark(a.form, b.form);
-  const [ppgA, ppgB] = mark(a.ppg ?? 0, b.ppg ?? 0);
-  const [xgiA, xgiB] = mark(a.xGI90 ?? 0, b.xGI90 ?? 0);
-  const [valA, valB] = mark(a.valueScore ?? 0, b.valueScore ?? 0);
-  const [fdrA, fdrB] = mark(a.avgFdrNext3, b.avgFdrNext3, false);
+  const headerLine = `${cell('Metrik', 10)} ${cell(a.webName, 10, 'right')} │ ${cell(b.webName, 10, 'left')}`;
+  const divider = '───────────┼──────────┼──────────';
+
+  const tableRows = [
+    headerLine,
+    divider,
+    row(`GW${gwInfo.targetGw} xP`, `${a.xP}`, `${b.xP}`, a.xP, b.xP),
+    row('3-GW xP', `${a.xP3}`, `${b.xP3}`, a.xP3, b.xP3),
+    row('Form', `${a.form}`, `${b.form}`, a.form, b.form),
+    row('PPG', `${a.ppg ?? 0}`, `${b.ppg ?? 0}`, a.ppg ?? 0, b.ppg ?? 0),
+    row('xGI/90', `${a.xGI90 ?? 0}`, `${b.xGI90 ?? 0}`, a.xGI90 ?? 0, b.xGI90 ?? 0),
+    row('xP / £m', `${a.valueScore ?? 0}`, `${b.valueScore ?? 0}`, a.valueScore ?? 0, b.valueScore ?? 0),
+    row('Avg FDR', `${a.avgFdrNext3}`, `${b.avgFdrNext3}`, a.avgFdrNext3, b.avgFdrNext3, false),
+    row('Nailed', `${Math.round(a.nailedness * 100)}%`, `${Math.round(b.nailedness * 100)}%`, a.nailedness, b.nailedness),
+    row('Own %', `${a.ownership}%`, `${b.ownership}%`, a.ownership, b.ownership, true, false),
+  ];
 
   /** @param {PlayerPrediction} p */
   const sched = (p) =>
     (p.next5Schedule || [])
       .slice(0, 3)
       .map((s) => `${fdrBadge(s.avgFdr)}${esc(s.labels.join('/'))}`)
-      .join(' • ');
+      .join(' · ');
 
   const lines = [
-    `⚔️ <b>Compare Pemain — GW${gwInfo.targetGw}</b>`,
-    `${a.statusEmoji} <b>${esc(a.webName)}</b> (${esc(a.teamShort)} • ${a.position} • ${a.price})  🆚  ${b.statusEmoji} <b>${esc(b.webName)}</b> (${esc(b.teamShort)} • ${b.position} • ${b.price})`,
+    `⚔️ <b>Compare — GW${gwInfo.targetGw}</b>`,
+    `${a.statusEmoji} <b>${esc(a.webName)}</b> (${esc(a.teamShort)} ${a.position} · ${a.price})`,
+    `🆚 ${b.statusEmoji} <b>${esc(b.webName)}</b> (${esc(b.teamShort)} ${b.position} · ${b.price})`,
     '',
-    `🎯 <b>Prediksi GW${gwInfo.targetGw}:</b> ${a.xP} xP${xpA}  vs  ${b.xP} xP${xpB}`,
-    `📆 <b>Prediksi 3 GW:</b> ${a.xP3} xP${xp3A}  vs  ${b.xP3} xP${xp3B}`,
-    `📈 <b>Form:</b> ${a.form}${formA}  vs  ${b.form}${formB}`,
-    `📊 <b>PPG:</b> ${a.ppg}${ppgA}  vs  ${b.ppg}${ppgB}`,
-    `⚡ <b>xGI/90:</b> ${a.xGI90}${xgiA}  vs  ${b.xGI90}${xgiB}`,
-    `💎 <b>Value (xP/£m):</b> ${a.valueScore}${valA}  vs  ${b.valueScore}${valB}`,
-    `👥 <b>Ownership:</b> ${a.ownership}%  vs  ${b.ownership}%`,
-    `⏱️ <b>Nailedness:</b> ${Math.round(a.nailedness * 100)}%  vs  ${Math.round(b.nailedness * 100)}%`,
-    `🗓️ <b>Avg FDR 3GW:</b> ${a.avgFdrNext3}${fdrA}  vs  ${b.avgFdrNext3}${fdrB}`,
+    `<pre>${esc(tableRows.join('\n'))}</pre>`,
+    `<i>★ = unggul pada metrik tersebut</i>`,
     '',
-    `📅 <b>Jadwal 3 GW (${esc(a.webName)}):</b> ${sched(a)}`,
-    `📅 <b>Jadwal 3 GW (${esc(b.webName)}):</b> ${sched(b)}`,
+    '<b>📅 Jadwal 3 GW</b>',
+    `• <b>${esc(a.webName)}:</b> ${sched(a)} (${fdrLabel(a.avgFdrNext3)})`,
+    `• <b>${esc(b.webName)}:</b> ${sched(b)} (${fdrLabel(b.avgFdrNext3)})`,
     '',
-    '🧭 <b>Kesimpulan:</b>',
-    `• GW${gwInfo.targetGw} ini: ${gwWinner ? `<b>${esc(gwWinner.webName)}</b> unggul (+${Math.abs(a.xP - b.xP).toFixed(2)} xP)` : 'Seimbang'}`,
-    `• Jangka 3 GW: ${horizonWinner ? `<b>${esc(horizonWinner.webName)}</b> unggul (+${Math.abs(a.xP3 - b.xP3).toFixed(2)} xP)` : 'Seimbang'}`,
-    `• Value terbaik: ${valueWinner ? `<b>${esc(valueWinner.webName)}</b> (${valueWinner.price})` : 'Seimbang'}`,
-    `🏆 <b>Pilihan Overall:</b> ${overallWinner ? `<b>${esc(overallWinner.webName)}</b>` : 'Sangat tipis / imbang — pilih sesuai budget & struktur tim'}`,
+    '<blockquote>' +
+      `🏆 <b>Pilihan Overall:</b> ${overallWinner ? `<b>${esc(overallWinner.webName)}</b>` : 'Imbang — pilih sesuai budget &amp; struktur tim'}\n` +
+      `• GW${gwInfo.targetGw}: ${gwWinner ? `<b>${esc(gwWinner.webName)}</b> (+${Math.abs(a.xP - b.xP).toFixed(2)} xP)` : 'Seimbang'}\n` +
+      `• 3 GW: ${horizonWinner ? `<b>${esc(horizonWinner.webName)}</b> (+${Math.abs(a.xP3 - b.xP3).toFixed(2)} xP)` : 'Seimbang'}\n` +
+      `• Value: ${valueWinner ? `<b>${esc(valueWinner.webName)}</b> (${valueWinner.price})` : 'Seimbang'}` +
+      '</blockquote>',
   ];
 
   return lines.join('\n');

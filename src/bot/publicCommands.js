@@ -7,14 +7,18 @@ import {
   searchPlayerAnalysis,
 } from '../service.js';
 import {
-  esc,
   formatCaptainPicks,
   formatDifferentials,
   formatPlayerComparison,
   formatPlayerDetail,
   formatTopPredictions,
+  formatWelcomeMenu,
 } from '../formatters.js';
-import { mainMenuKeyboard, positionFilterKeyboard } from './keyboards.js';
+import {
+  mainMenuKeyboard,
+  marketNavKeyboard,
+  positionFilterKeyboard,
+} from './keyboards.js';
 
 /**
  * Register public (non-team) bot commands: /start, /help, /gw, /top, /player, /compare, /captain, /diff.
@@ -24,33 +28,9 @@ import { mainMenuKeyboard, positionFilterKeyboard } from './keyboards.js';
 export function registerPublicCommands(bot, { replyHtml, safeRun }) {
   bot.command(['start', 'help'], async (ctx) => {
     const saved = getUserTeam(ctx.from?.id);
-    const linkedNote = saved
-      ? `✅ Tim terhubung: <b>${esc(saved.managerName || `ID ${saved.teamId}`)}</b> (ID: <code>${saved.teamId}</code>)`
-      : '🔗 Belum ada tim terhubung — ketik <code>/setteam TEAM_ID</code> untuk fitur analisis tim!';
-
-    const text = [
-      '⚽ <b>FPL Predictor &amp; Strategist Bot</b>',
-      'Bot prediksi pemain mingguan, rombak transfer (jual/beli), optimasi formasi, dan strategi chips berbasis Official FPL API.',
-      '',
-      linkedNote,
-      '',
-      '<b>📋 Daftar Command:</b>',
-      '• <code>/gw</code> atau <code>/top [GKP|DEF|MID|FWD]</code> — Prediksi top pemain GW ini',
-      '• <code>/player &lt;nama&gt;</code> — Analisis detail 1 pemain + jadwal 5 GW',
-      '• <code>/compare &lt;A&gt; vs &lt;B&gt;</code> — Bandingkan 2 pemain head-to-head',
-      '• <code>/captain</code> — Rekomendasi Captain &amp; Differential Captain',
-      '• <code>/diff</code> — Pemain Differential (ownership &lt; 10%)',
-      '• <code>/setteam &lt;ID&gt;</code> — Hubungkan FPL Team ID kamu',
-      '• <code>/draft &lt;15 pemain&gt;</code> — Input skuad Wildcard/transfer sebelum deadline',
-      '• <code>/cleardraft</code> — Hapus skuad draft &amp; balik ke data FPL',
-      '• <code>/myteam</code> — Ringkasan kondisi skuad kamu GW ini',
-      '• <code>/formation</code> — Rekomendasi formasi &amp; Starting XI terbaik',
-      '• <code>/transfer [FT]</code> — Rekomendasi pemain yang harus dijual/dibeli',
-      '• <code>/chips</code> atau <code>/powerup</code> — Saran kapan pakai Wildcard, Free Hit, Bench Boost, Triple Captain',
-      '• <code>/refresh</code> — Ambil ulang data terbaru dari server FPL',
-    ].join('\n');
-
-    await replyHtml(ctx, text, { reply_markup: mainMenuKeyboard() });
+    await replyHtml(ctx, formatWelcomeMenu(saved), {
+      reply_markup: mainMenuKeyboard(),
+    });
   });
 
   bot.command(['gw', 'top'], async (ctx) => {
@@ -60,7 +40,7 @@ export function registerPublicCommands(bot, { replyHtml, safeRun }) {
       const pos = validPos.includes(arg) ? arg : 'ALL';
       const data = await getTopPredictions(pos, 10);
       await replyHtml(ctx, formatTopPredictions(data), {
-        reply_markup: positionFilterKeyboard(),
+        reply_markup: positionFilterKeyboard(pos),
       });
     });
   });
@@ -71,12 +51,15 @@ export function registerPublicCommands(bot, { replyHtml, safeRun }) {
       if (!query) {
         await replyHtml(
           ctx,
-          'Ketik nama pemainnya ya, contoh: <code>/player Salah</code> atau <code>/player Gabriel ARS</code>'
+          'Ketik nama pemainnya ya, contoh:\n<code>/player Salah</code> · <code>/player Gabriel ARS</code>'
         );
         return;
       }
       const data = await searchPlayerAnalysis(query);
-      await replyHtml(ctx, formatPlayerDetail(data));
+      const posCode = data.matches[0]?.position || null;
+      await replyHtml(ctx, formatPlayerDetail(data), {
+        reply_markup: marketNavKeyboard({ positionCode: posCode }),
+      });
     });
   });
 
@@ -97,21 +80,27 @@ export function registerPublicCommands(bot, { replyHtml, safeRun }) {
       }
 
       const res = await comparePlayers(parts[0], parts[1]);
-      await replyHtml(ctx, formatPlayerComparison(res));
+      await replyHtml(ctx, formatPlayerComparison(res), {
+        reply_markup: marketNavKeyboard({ positionCode: res.a?.position || null }),
+      });
     });
   });
 
   bot.command('captain', async (ctx) => {
     await safeRun(ctx, async () => {
       const data = await getCaptainPicks();
-      await replyHtml(ctx, formatCaptainPicks(data));
+      await replyHtml(ctx, formatCaptainPicks(data), {
+        reply_markup: marketNavKeyboard({ activeView: 'captain' }),
+      });
     });
   });
 
   bot.command('diff', async (ctx) => {
     await safeRun(ctx, async () => {
       const data = await getDifferentialPicks(8);
-      await replyHtml(ctx, formatDifferentials(data));
+      await replyHtml(ctx, formatDifferentials(data), {
+        reply_markup: marketNavKeyboard({ activeView: 'diff' }),
+      });
     });
   });
 }

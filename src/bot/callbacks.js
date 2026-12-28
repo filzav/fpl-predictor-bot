@@ -1,3 +1,4 @@
+import { getUserTeam } from '../userStore.js';
 import {
   getCaptainPicks,
   getDifferentialPicks,
@@ -11,15 +12,25 @@ import {
   formatMyTeamOverview,
   formatTopPredictions,
   formatTransferRecommendations,
+  formatWelcomeMenu,
 } from '../formatters.js';
-import { positionFilterKeyboard, teamActionKeyboard } from './keyboards.js';
+import {
+  mainMenuKeyboard,
+  marketNavKeyboard,
+  positionFilterKeyboard,
+  teamActionKeyboard,
+} from './keyboards.js';
 
 /**
- * Register inline keyboard callback query handlers.
+ * Register inline keyboard callback query handlers with in-place message editing
+ * so mobile navigation stays clean inside a single interactive card.
  * @param {import('grammy').Bot} bot
  * @param {import('./runtime.js').BotRuntime} runtime
  */
-export function registerCallbacks(bot, { replyHtml, requireUserTeam, safeRun, runTeamAnalysis }) {
+export function registerCallbacks(
+  bot,
+  { editOrReplyHtml, requireUserTeam, safeRun, runTeamAnalysis }
+) {
   bot.on('callback_query:data', async (ctx) => {
     const data = ctx.callbackQuery.data;
     await ctx.answerCallbackQuery().catch(() => {});
@@ -27,24 +38,36 @@ export function registerCallbacks(bot, { replyHtml, requireUserTeam, safeRun, ru
     await safeRun(
       ctx,
       async () => {
+        if (data === 'cb:menu') {
+          const saved = getUserTeam(ctx.from?.id);
+          await editOrReplyHtml(ctx, formatWelcomeMenu(saved), {
+            reply_markup: mainMenuKeyboard(),
+          });
+          return;
+        }
+
         if (data.startsWith('cb:top:')) {
           const pos = data.split(':')[2] || 'ALL';
           const res = await getTopPredictions(pos, 10);
-          await replyHtml(ctx, formatTopPredictions(res), {
-            reply_markup: positionFilterKeyboard(),
+          await editOrReplyHtml(ctx, formatTopPredictions(res), {
+            reply_markup: positionFilterKeyboard(pos),
           });
           return;
         }
 
         if (data === 'cb:captain') {
           const res = await getCaptainPicks();
-          await replyHtml(ctx, formatCaptainPicks(res));
+          await editOrReplyHtml(ctx, formatCaptainPicks(res), {
+            reply_markup: marketNavKeyboard({ activeView: 'captain' }),
+          });
           return;
         }
 
         if (data === 'cb:diff') {
           const res = await getDifferentialPicks(8);
-          await replyHtml(ctx, formatDifferentials(res));
+          await editOrReplyHtml(ctx, formatDifferentials(res), {
+            reply_markup: marketNavKeyboard({ activeView: 'diff' }),
+          });
           return;
         }
 
@@ -56,36 +79,36 @@ export function registerCallbacks(bot, { replyHtml, requireUserTeam, safeRun, ru
             includeTransfers: true,
             includeChips: true,
           });
-          await replyHtml(ctx, formatMyTeamOverview(analysis), {
-            reply_markup: teamActionKeyboard(),
+          await editOrReplyHtml(ctx, formatMyTeamOverview(analysis), {
+            reply_markup: teamActionKeyboard('myteam'),
           });
         } else if (data === 'cb:formation') {
           const analysis = await runTeamAnalysis(ctx, teamId, {
             includeTransfers: false,
             includeChips: false,
           });
-          await replyHtml(ctx, formatFormationRecommendation(analysis), {
-            reply_markup: teamActionKeyboard(),
+          await editOrReplyHtml(ctx, formatFormationRecommendation(analysis), {
+            reply_markup: teamActionKeyboard('formation'),
           });
         } else if (data === 'cb:transfer') {
           const analysis = await runTeamAnalysis(ctx, teamId, {
             includeTransfers: true,
             includeChips: false,
           });
-          await replyHtml(ctx, formatTransferRecommendations(analysis), {
-            reply_markup: teamActionKeyboard(),
+          await editOrReplyHtml(ctx, formatTransferRecommendations(analysis), {
+            reply_markup: teamActionKeyboard('transfer'),
           });
         } else if (data === 'cb:chips') {
           const analysis = await runTeamAnalysis(ctx, teamId, {
             includeTransfers: true,
             includeChips: true,
           });
-          await replyHtml(ctx, formatChipRecommendations(analysis), {
-            reply_markup: teamActionKeyboard(),
+          await editOrReplyHtml(ctx, formatChipRecommendations(analysis), {
+            reply_markup: teamActionKeyboard('chips'),
           });
         }
       },
-      { lockUser: true }
+      { lockUser: true, showTyping: false }
     );
   });
 }

@@ -137,9 +137,11 @@ test('formatPlayerComparison formats H2H winners, missing player, and samePlayer
     valueWinner: b,
     overallWinner: a,
   });
-  assert.match(h2h, /Form:<\/b> 8.5 🏆 {2}vs {2}7/);
-  assert.match(h2h, /PPG:<\/b> 7.4 {2}vs {2}7.8 🏆/);
+  assert.match(h2h, /<pre>/);
+  assert.match(h2h, /Form\s+★8\.5 │ 7/);
+  assert.match(h2h, /PPG\s+7\.4 │ 7\.8★/);
   assert.match(h2h, /Pilihan Overall:<\/b> <b>Haaland<\/b>/);
+  assert.match(h2h, /FDR 2\.3/);
 });
 
 test('team formatters display source notes, null-safe captain, Wildcard unlimited FT, and active chip', () => {
@@ -191,17 +193,19 @@ test('team formatters display source notes, null-safe captain, Wildcard unlimite
 
   const overview = formatMyTeamOverview(analysis);
   assert.match(overview, /FDE &lt;FC&gt;/);
-  assert.match(overview, /Skuad Live GW18 • Chip aktif: wildcard/);
-  assert.match(overview, /Captain: - \| VC: -/);
+  assert.match(overview, /<blockquote>.*Skuad Live GW18.*wildcard.*<\/blockquote>/);
+  assert.match(overview, /Captain: -/);
+  assert.match(overview, /Vice-Captain: -/);
 
   const formation = formatFormationRecommendation(analysis);
   assert.match(formation, /Skuad Live GW18/);
   assert.match(formation, /Masuk XI: <b>Haaland<\/b>/);
+  assert.match(formation, /🎯 FWD/);
 
   const transfer = formatTransferRecommendations(analysis);
   assert.match(transfer, /♾️ Unlimited/);
 
   const chips = formatChipRecommendations(analysis);
-  assert.match(chips, /🟢 SEDANG AKTIF/);
+  assert.match(chips, /🟢 AKTIF/);
   assert.match(chips, /bboost \(GW1\)/);
 });

@@ -1,5 +1,5 @@
 import { formatPrice } from '../predictor.js';
-import { esc, formatSourceNote } from './shared.js';
+import { esc, fdrBadge, formatSourceNote } from './shared.js';
 
 /**
  * @typedef {import('../types.js').ManagerAnalysis} ManagerAnalysis
@@ -24,93 +24,102 @@ export function formatMyTeamOverview(analysis) {
     : '-';
 
   const lines = [
-    `🏟️ <b>${esc(entry.name)}</b> (${esc(managerName)})`,
-    `📊 Total Poin: <b>${entry.summary_overall_points}</b> | Rank: <b>${rank}</b> | Bank: <b>${formatPrice(bankTenths)}</b>`,
-    `🔮 Analisis untuk <b>GW${gwInfo.targetGw}</b>`,
+    `🏟️ <b>${esc(entry.name)}</b> · <i>${esc(managerName)}</i>`,
+    `📊 <b>${entry.summary_overall_points} pts</b> · Rank <b>${rank}</b> · 💰 <b>${formatPrice(bankTenths)}</b>`,
     formatSourceNote(analysis),
     '',
-    `📈 <b>Proyeksi Poin Optimal:</b> <b>${optimization.totalXP} xP</b> (Bench: ${optimization.benchXP} xP)`,
-    `📐 Formasi Terbaik: <b>${optimization.formation}</b>${
+    `<b>🔮 Ringkasan GW${gwInfo.targetGw}</b>`,
+    `• Proyeksi Optimal: <b>${optimization.totalXP} xP</b> <i>(Bench ${optimization.benchXP} xP)</i>`,
+    `• Formasi: <b>${optimization.formation}</b>${
       optimization.formationChanged
-        ? ` (sekarang ${optimization.currentFormation}, ${(optimization.xpGainVsCurrent ?? 0) >= 0 ? '+' : ''}${optimization.xpGainVsCurrent} xP)`
-        : ' (sudah optimal)'
+        ? ` <i>(dari ${optimization.currentFormation}, ${(optimization.xpGainVsCurrent ?? 0) >= 0 ? '+' : ''}${optimization.xpGainVsCurrent} xP)</i>`
+        : ' <i>(sudah optimal)</i>'
     }`,
-    `©️ Captain: ${capText} | VC: ${vcText}`,
+    `• Captain: ${capText}`,
+    `• Vice-Captain: ${vcText}`,
   ];
 
   const alerts = analysis.squadPlayers.filter((p) => p.playProb < 0.75 || p.isBGW);
   if (alerts.length) {
-    lines.push('', '⚠️ <b>Peringatan Skuad:</b>');
-    alerts.forEach((p) => {
+    const alertItems = alerts.map((p) => {
       const issue = p.isBGW ? 'Blank GW' : p.statusLabel;
-      lines.push(`• ${p.statusEmoji} <b>${esc(p.webName)}</b> (${esc(p.teamShort)}) — ${esc(issue)}`);
+      return `• ${p.statusEmoji} <b>${esc(p.webName)}</b> (${esc(p.teamShort)}) — ${esc(issue)}`;
     });
+    lines.push('', `<blockquote>⚠️ <b>Peringatan Skuad (${alerts.length})</b>\n${alertItems.join('\n')}</blockquote>`);
   } else {
-    lines.push('', '✅ Semua pemain di skuad kamu dalam kondisi fit & ada jadwal main!');
+    lines.push('', '✅ Semua pemain skuad fit &amp; punya jadwal main!');
   }
 
-  if (transfers) {
-    lines.push('', `🔄 <b>Ringkasan Transfer:</b> ${esc(transfers.advice)}`);
-  }
-  if (chips) {
-    lines.push(`⚡ <b>Ringkasan Power-Up:</b> ${esc(chips.summary)}`);
+  const summaryBlock = [];
+  if (transfers) summaryBlock.push(`🔄 <b>Transfer:</b> ${esc(transfers.advice)}`);
+  if (chips) summaryBlock.push(`⚡ <b>Chips:</b> ${esc(chips.summary)}`);
+  if (summaryBlock.length) {
+    lines.push('', `<blockquote>${summaryBlock.join('\n')}</blockquote>`);
   }
 
   return lines.join('\n');
 }
 
 /**
+ * Mobile-friendly vertical pitch card (one player per line, zero awkward mid-name wraps).
  * @param {ManagerAnalysis} analysis
  * @returns {string}
  */
 export function formatFormationRecommendation(analysis) {
   const { gwInfo, entry, optimization } = analysis;
   const lines = [
-    `📐 <b>Rekomendasi Formasi & Lineup — GW${gwInfo.targetGw}</b>`,
-    `🏟️ Tim: <b>${esc(entry.name)}</b>`,
+    `📐 <b>Formasi &amp; Lineup — GW${gwInfo.targetGw}</b>`,
+    `🏟️ <b>${esc(entry.name)}</b> · Formasi <b>${optimization.formation}</b> · <b>${optimization.totalXP} xP</b>`,
     formatSourceNote(analysis),
-    '',
-    `✨ Formasi Optimal: <b>${optimization.formation}</b> → <b>${optimization.totalXP} xP</b>`,
   ];
 
   if (optimization.currentFormation) {
     if (optimization.moveIn.length > 0) {
-      lines.push(
-        `🔀 Perubahan dari lineup GW lalu (${optimization.currentFormation} → ${optimization.formation}, <b>${(optimization.xpGainVsCurrent ?? 0) >= 0 ? '+' : ''}${optimization.xpGainVsCurrent} xP</b>):`
-      );
-      optimization.moveIn.forEach((p) =>
-        lines.push(`   ⬆️ Masuk XI: <b>${esc(p.webName)}</b> (${p.xP} xP | ${esc(p.fixturesLabel)})`)
-      );
-      optimization.moveOut.forEach((p) =>
-        lines.push(`   ⬇️ Ke Bench: <b>${esc(p.webName)}</b> (${p.xP} xP | ${esc(p.fixturesLabel)})`)
-      );
+      const diffLines = [
+        `🔀 <b>Saran Perubahan (${optimization.currentFormation} → ${optimization.formation}, ${(optimization.xpGainVsCurrent ?? 0) >= 0 ? '+' : ''}${optimization.xpGainVsCurrent} xP)</b>`,
+        ...optimization.moveIn.map(
+          (p) => `⬆️ Masuk XI: <b>${esc(p.webName)}</b> (${p.xP} xP · ${esc(p.fixturesLabel)})`
+        ),
+        ...optimization.moveOut.map(
+          (p) => `⬇️ Ke Bench: <b>${esc(p.webName)}</b> (${p.xP} xP · ${esc(p.fixturesLabel)})`
+        ),
+      ];
+      lines.push('', `<blockquote>${diffLines.join('\n')}</blockquote>`);
     } else {
-      lines.push('✅ Susunan pemain inti kamu sudah sama dengan formasi terbaik!');
+      lines.push('', '✅ <i>Susunan pemain inti kamu sudah optimal!</i>');
     }
   }
 
-  lines.push('', '🟢 <b>Starting XI Terbaik:</b>');
-  const posGroups = ['GKP', 'DEF', 'MID', 'FWD'];
-  for (const pos of posGroups) {
-    const group = optimization.starters.filter((p) => p.position === pos);
+  lines.push('', '<b>🟢 Starting XI Terbaik</b>');
+  const posMeta = [
+    { code: 'GKP', label: '🧤 GKP' },
+    { code: 'DEF', label: '🛡️ DEF' },
+    { code: 'MID', label: '⚙️ MID' },
+    { code: 'FWD', label: '🎯 FWD' },
+  ];
+
+  for (const { code, label } of posMeta) {
+    const group = optimization.starters.filter((p) => p.position === code);
     if (!group.length) continue;
-    const items = group.map((p) => {
+    lines.push(`<b>${label}</b>`);
+    for (const p of group) {
       const badge =
         p.id === optimization.captain?.id
-          ? ' (C)'
+          ? ' <b>(C)</b>'
           : p.id === optimization.viceCaptain?.id
-            ? ' (VC)'
+            ? ' <b>(VC)</b>'
             : '';
-      return `${p.statusEmoji} <b>${esc(p.webName)}${badge}</b> [${p.xP} xP • ${esc(p.fixturesLabel)}]`;
-    });
-    lines.push(`<b>${pos}:</b> ${items.join(', ')}`);
+      lines.push(
+        `  ${p.statusEmoji} <b>${esc(p.webName)}</b>${badge} · <b>${p.xP} xP</b> · ${fdrBadge(p.avgFdr)} ${esc(p.fixturesLabel)}`
+      );
+    }
   }
 
-  lines.push('', '🪑 <b>Urutan Cadangan (Bench Order):</b>');
+  lines.push('', `<b>🪑 Urutan Cadangan</b> <i>(Total ${optimization.benchXP} xP)</i>`);
   optimization.bench.forEach((p, idx) => {
-    const label = idx === 0 && p.positionId === 1 ? 'GKP' : `Sub ${idx === 0 ? 1 : idx}`;
+    const slot = idx === 0 && p.positionId === 1 ? 'GKP' : `Sub ${idx === 0 ? 1 : idx}`;
     lines.push(
-      `  ${label}. ${p.statusEmoji} ${esc(p.webName)} (${p.position}) — ${p.xP} xP | ${esc(p.fixturesLabel)}`
+      `  ${slot}. ${p.statusEmoji} ${esc(p.webName)} (${p.position}) · ${p.xP} xP · ${esc(p.fixturesLabel)}`
     );
   });
 
@@ -131,21 +140,21 @@ export function formatTransferRecommendations(analysis) {
     : String(transfers.freeTransfers);
 
   const lines = [
-    `🔄 <b>Rekomendasi Rombak / Transfer — GW${gwInfo.targetGw}</b>`,
-    `🏟️ Tim: <b>${esc(entry.name)}</b> | 💰 Bank: <b>${formatPrice(transfers.bankTenths)}</b> | 🎫 FT: <b>${ftDisplay}</b>`,
+    `🔄 <b>Rekomendasi Transfer — GW${gwInfo.targetGw}</b>`,
+    `🏟️ <b>${esc(entry.name)}</b> · 💰 <b>${formatPrice(transfers.bankTenths)}</b> · 🎫 FT: <b>${ftDisplay}</b>`,
     formatSourceNote(analysis),
     '',
-    `🧭 <b>Saran Utama:</b> ${esc(transfers.advice)}`,
+    `<blockquote>🧭 <b>Saran Utama:</b> ${esc(transfers.advice)}</blockquote>`,
   ];
 
   if (transfers.topSingleMoves.length) {
-    lines.push('', '📌 <b>Opsi Transfer Terbaik (Jual → Beli):</b>');
+    lines.push('', '<b>📌 Opsi Transfer Terbaik</b>');
     transfers.topSingleMoves.slice(0, 4).forEach((m, idx) => {
       lines.push(
-        `${idx + 1}. ❌ <b>${esc(m.out.webName)}</b> (${m.out.price}, ${m.out.xP3} xP/3GW)\n` +
-          `   ➡️ ✅ <b>${esc(m.in.webName)}</b> (${esc(m.in.teamShort)} • ${m.in.price}, ${m.in.xP3} xP/3GW)\n` +
-          `   📈 Gain: <b>+${m.deltaXP3} xP (3GW)</b> | GW${gwInfo.targetGw}: ${m.deltaXP1 >= 0 ? '+' : ''}${m.deltaXP1} xP | Sisa Bank: ${formatPrice(m.remainingBankTenths)}\n` +
-          `   📝 Alasan: <i>${esc(m.reasons.join(', '))}</i>`
+        `${idx + 1}. ❌ <b>${esc(m.out.webName)}</b> (${m.out.price} · ${m.out.xP3} xP/3GW)\n` +
+          `   ➡️ ✅ <b>${esc(m.in.webName)}</b> (${esc(m.in.teamShort)} · ${m.in.price} · ${m.in.xP3} xP/3GW)\n` +
+          `   📈 <b>+${m.deltaXP3} xP (3GW)</b> · GW${gwInfo.targetGw} ${m.deltaXP1 >= 0 ? '+' : ''}${m.deltaXP1} · Bank ${formatPrice(m.remainingBankTenths)}\n` +
+          `   <i>Alasan: ${esc(m.reasons.join(', '))}</i>`
       );
     });
   } else {
@@ -155,22 +164,24 @@ export function formatTransferRecommendations(analysis) {
   if (transfers.bestDoubleMove) {
     const dm = transfers.bestDoubleMove;
     const hitNote = transfers.isUnlimitedTransfers
-      ? ' (gratis — chip aktif)'
+      ? 'gratis — chip aktif'
       : dm.hitCost > 0
-        ? ` (sudah dikurangi hit -${dm.hitCost})`
-        : ' (gratis pakai 2 FT)';
+        ? `net setelah hit -${dm.hitCost}`
+        : 'gratis pakai 2 FT';
     lines.push(
       '',
-      `🔥 <b>Opsi Rombak 2 Pemain${hitNote}:</b>`,
-      `• ${esc(dm.moves[0].out.webName)} (${dm.moves[0].out.price}) ➡️ <b>${esc(dm.moves[0].in.webName)}</b> (${dm.moves[0].in.price})`,
-      `• ${esc(dm.moves[1].out.webName)} (${dm.moves[1].out.price}) ➡️ <b>${esc(dm.moves[1].in.webName)}</b> (${dm.moves[1].in.price})`,
-      `📈 Net Gain 3GW: <b>${dm.netDeltaXP3 >= 0 ? '+' : ''}${dm.netDeltaXP3} xP</b> | Sisa Bank: ${formatPrice(dm.remainingBankTenths)}`
+      '<blockquote>' +
+        `🔥 <b>Opsi Rombak 2 Pemain (${hitNote})</b>\n` +
+        `• ${esc(dm.moves[0].out.webName)} (${dm.moves[0].out.price}) ➡️ <b>${esc(dm.moves[0].in.webName)}</b> (${dm.moves[0].in.price})\n` +
+        `• ${esc(dm.moves[1].out.webName)} (${dm.moves[1].out.price}) ➡️ <b>${esc(dm.moves[1].in.webName)}</b> (${dm.moves[1].in.price})\n` +
+        `📈 Net 3GW: <b>${dm.netDeltaXP3 >= 0 ? '+' : ''}${dm.netDeltaXP3} xP</b> · Sisa Bank ${formatPrice(dm.remainingBankTenths)}` +
+        '</blockquote>'
     );
   }
 
   lines.push(
     '',
-    '<i>*Harga jual diestimasi dari harga pasar saat ini (FPL public API tidak membuka harga beli pribadi). Ketik <code>/transfer 2</code> jika punya 2 Free Transfer.</i>'
+    '<i>*Harga jual diestimasi dari harga pasar. Punya 2 FT? Ketik <code>/transfer 2</code>.</i>'
   );
   return lines.join('\n');
 }
@@ -185,30 +196,30 @@ export function formatChipRecommendations(analysis) {
     return 'ℹ️ Data rekomendasi chips tidak tersedia.';
   }
   const lines = [
-    `⚡ <b>Rekomendasi Power-Up / Chips — GW${gwInfo.targetGw}</b>`,
-    `🏟️ Tim: <b>${esc(entry.name)}</b>`,
+    `⚡ <b>Power-Up &amp; Chips — GW${gwInfo.targetGw}</b>`,
+    `🏟️ <b>${esc(entry.name)}</b>`,
     formatSourceNote(analysis),
     '',
-    `🎯 <b>${esc(chips.summary)}</b>`,
+    `<blockquote>🎯 <b>${esc(chips.summary)}</b></blockquote>`,
     '',
   ];
 
   chips.chips.forEach((c) => {
     const statusIcon = c.activeNow
-      ? '🟢 SEDANG AKTIF'
+      ? '🟢 AKTIF'
       : !c.available
         ? '☑️ Terpakai'
         : c.recommended
-          ? '🔥 REKOMENDASI PAKAI'
-          : '⏳ Simpan Dulu';
-    lines.push(`<b>${esc(c.name)}</b> — ${statusIcon}\n   <i>${esc(c.reason)}</i>`);
+          ? '🔥 REKOMENDASI'
+          : '⏳ Simpan';
+    lines.push(`<b>${esc(c.name)}</b> · ${statusIcon}\n<i>${esc(c.reason)}</i>`);
   });
 
   if (chips.usedChips.length) {
     const usedText = chips.usedChips
       .map((u) => `${u.name} (GW${u.event})`)
       .join(', ');
-    lines.push('', `📜 Riwayat chip terpakai: ${esc(usedText)}`);
+    lines.push('', `📜 <i>Terpakai: ${esc(usedText)}</i>`);
   }
 
   return lines.join('\n');

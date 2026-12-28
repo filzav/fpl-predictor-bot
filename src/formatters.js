@@ -1,4 +1,12 @@
-export { esc, fdrBadge, formatDeadline, formatSourceNote } from './formatters/shared.js';
+export {
+  esc,
+  fdrBadge,
+  fdrLabel,
+  formatDeadline,
+  formatSourceNote,
+  formatWelcomeMenu,
+  rankIcon,
+} from './formatters/shared.js';
 export {
   formatCaptainPicks,
   formatDifferentials,

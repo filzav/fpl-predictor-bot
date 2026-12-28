@@ -7,6 +7,7 @@ import { registerCallbacks } from './bot/callbacks.js';
 export {
   BOT_COMMANDS,
   mainMenuKeyboard,
+  marketNavKeyboard,
   positionFilterKeyboard,
   teamActionKeyboard,
 } from './bot/keyboards.js';
