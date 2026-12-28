@@ -1,20 +1,19 @@
-# 🚀 Panduan Deploy ke Google Cloud Platform (GCP)
+# ☁️ Deploying to Google Cloud Platform (GCP)
 
-Bot ini mendukung **2 cara deploy di GCP**:
-1. **Compute Engine (`e2-micro`)** — **Paling direkomendasikan** karena masuk tier **Always Free**, cocok untuk bot Telegram (polling mode), dan file `data/users.json` (simpanan Team ID user) langsung persisten di disk VM.
-2. **Cloud Run (Serverless)** — Otomatis scale-to-zero pakai `Dockerfile` + **Webhook mode**, tidak perlu urus VM/Linux.
+This bot supports **2 GCP deployment modes**:
+1. **Compute Engine (`e2-micro` Always Free)** — **Recommended**: runs 24/7 for free using long polling, and persists `data/users.json` directly on VM disk.
+2. **Cloud Run (Serverless)** — Scales to zero automatically using the included `Dockerfile` and built-in **Webhook mode**.
 
 ---
 
-## Opsi 1: GCP Compute Engine (`e2-micro` Always Free) — Recommended
+## Option 1: Compute Engine (`e2-micro` Always Free) — Recommended
 
-### 1. Buat VM di GCP Console (atau via `gcloud`)
-Agar masuk **Always Free Tier**, pilih:
-- **Region**: `us-west1`, `us-central1`, atau `us-east1`
+### 1. Create an Always Free VM
+Eligible Always Free specs:
+- **Region**: `us-west1`, `us-central1`, or `us-east1`
 - **Machine type**: `e2-micro`
-- **Boot disk**: Standard persistent disk (`30 GB`), OS: **Ubuntu 24.04 LTS**
+- **Boot disk**: `30 GB` Standard persistent disk (`pd-standard`), OS: **Ubuntu 24.04 LTS**
 
-Atau lewat CLI `gcloud`:
 ```bash
 gcloud compute instances create fpl-predictor-bot \
   --zone=us-central1-a \
@@ -25,56 +24,61 @@ gcloud compute instances create fpl-predictor-bot \
   --boot-disk-type=pd-standard
 ```
 
-### 2. SSH ke VM & Install Node.js 22 + PM2
+### 2. SSH into the VM & Install Node.js 22 + PM2
 ```bash
 gcloud compute ssh fpl-predictor-bot --zone=us-central1-a
 ```
-Di dalam VM:
+Inside the VM:
 ```bash
-# Install Node.js 22
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
 sudo apt-get install -y nodejs git
-
-# Install PM2 agar bot jalan 24/7 dan auto-restart jika crash/reboot
 sudo npm install -g pm2
 ```
 
-### 3. Clone Repo & Konfigurasi `.env`
+### 3. Configure Passwordless GitHub Pulls (SSH Deploy Key)
 ```bash
-git clone https://github.com/filzav/fpl-predictor-bot.git
+ssh-keygen -t ed25519 -C "gcp-fpl-bot" -f ~/.ssh/id_ed25519 -N ""
+cat ~/.ssh/id_ed25519.pub
+```
+Add the printed public key to **GitHub Repo → Settings → Deploy keys → Add deploy key** (read-only is sufficient).
+
+### 4. Clone, Configure `.env`, & Run 24/7 with PM2
+```bash
+git clone git@github.com:filzav/fpl-predictor-bot.git
 cd fpl-predictor-bot
 npm ci --omit=dev
 
 cp .env.example .env
 nano .env
-# Isi TELEGRAM_BOT_TOKEN=<token_dari_BotFather> lalu simpan (Ctrl+O, Enter, Ctrl+X)
-```
+# Required: TELEGRAM_BOT_TOKEN=<token from @BotFather>
+# Recommended if using FPL_COOKIE:
+#   FPL_OWNER_TELEGRAM_ID=<your Telegram user ID from @userinfobot>
+#   FPL_OWNER_TEAM_ID=<your FPL Team ID>
 
-### 4. Jalankan 24/7 dengan PM2
-```bash
 pm2 start src/index.js --name fpl-bot
 pm2 save
 pm2 startup
-# Jalankan command sudo yang muncul dari output `pm2 startup`
+# Run the sudo command printed by `pm2 startup`
 ```
 
-### 5. Cek Log & Update Bot
+### 5. Monitoring & Updating
 ```bash
-pm2 logs fpl-bot        # Lihat log live
-pm2 status              # Cek status bot
+pm2 logs fpl-bot
+pm2 status
 
-# Jika ada update baru dari GitHub:
+# Deploy updates from GitHub:
+cd ~/fpl-predictor-bot
 git pull && npm ci --omit=dev && pm2 restart fpl-bot
 ```
 
 ---
 
-## Opsi 2: GCP Cloud Run (Serverless + Webhook Mode)
+## Option 2: Cloud Run (Serverless + Webhook Mode)
 
-Cocok kalau kamu nggak mau maintain VM. *(Catatan: filesystem Cloud Run bersifat ephemeral, jadi kalau container restart, user perlu ketik `/setteam` lagi — kecuali nanti `userStore.js` disambungkan ke Firestore).*
+> **Note:** Cloud Run filesystems are ephemeral — `data/users.json` resets on cold starts unless replaced with Firestore/Cloud Storage. Also, `WEBHOOK_SECRET` is **mandatory** whenever `WEBHOOK_URL` is set.
 
-### 1. Deploy Pertama Kali untuk Dapat URL Cloud Run
-Jalankan dari folder project (pastikan sudah `gcloud auth login` dan `gcloud config set project <PROJECT_ID>`):
+### 1. Initial Deploy (to Obtain Service URL)
+From the repo root (after `gcloud auth login` and `gcloud config set project <PROJECT_ID>`):
 ```bash
 gcloud run deploy fpl-predictor-bot \
   --source . \
@@ -82,17 +86,17 @@ gcloud run deploy fpl-predictor-bot \
   --allow-unauthenticated \
   --min-instances=0 \
   --max-instances=1 \
-  --set-env-vars="TELEGRAM_BOT_TOKEN=ISI_TOKEN_BOT_KAMU,WEBHOOK_SECRET=rahasia_bebas_123"
+  --set-env-vars="TELEGRAM_BOT_TOKEN=YOUR_BOT_TOKEN,WEBHOOK_SECRET=your_random_secret_123"
 ```
 
-### 2. Pasang `WEBHOOK_URL` dari URL Hasil Deploy
-Salin **Service URL** yang muncul (misal `https://fpl-predictor-bot-xxxx-et.a.run.app`), lalu update env var:
+### 2. Set `WEBHOOK_URL`
+Copy the **Service URL** from step 1 (e.g., `https://fpl-predictor-bot-xxxx-et.a.run.app`) and update the service:
 ```bash
 gcloud run services update fpl-predictor-bot \
   --region asia-southeast2 \
   --update-env-vars="WEBHOOK_URL=https://fpl-predictor-bot-xxxx-et.a.run.app"
 ```
 
-### 3. Trigger Registrasi Webhook
-Buka URL service-nya sekali di browser (`https://fpl-predictor-bot-xxxx-et.a.run.app`) atau via `curl`, lalu cek log di Cloud Run untuk memastikan muncul:
+### 3. Trigger Webhook Registration
+Visit `https://fpl-predictor-bot-xxxx-et.a.run.app` once (or `curl` it) and verify Cloud Run logs show:
 `✅ Telegram webhook registered: https://.../webhook`

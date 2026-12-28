@@ -1,68 +1,145 @@
 # ⚽ FPL Predictor & Strategist Telegram Bot
 
-A Telegram bot powered by the **Official FPL API** to predict player points every Gameweek (`xP`), analyze your squad mid-season, recommend transfers (buy/sell), optimize your formation & Starting XI, and advise when to play your chips (`Wildcard`, `Free Hit`, `Bench Boost`, `Triple Captain`).
+A Telegram bot powered by the **Official Fantasy Premier League (FPL) API** that predicts weekly player points (`xP`), compares players head-to-head, optimizes your mid-season formation & Starting XI, recommends transfers (1-move & 2-move combos), and advises when to play your chips (**Wildcard**, **Free Hit**, **Bench Boost**, **Triple Captain**).
 
-100% free — no paid AI API key required!
+100% free — zero paid AI API keys required, zero build step, ~96% test coverage, strict ESLint + TypeScript `checkJs`.
 
-## ✨ Features
+---
 
-- **Weekly Player Predictions (`/gw`, `/top [GKP|DEF|MID|FWD]`)**: Expected Points (`xP`) model combining form, xG/xA per 90, clean sheet probability, Fixture Difficulty Rating (FDR), home/away advantage, nailedness (minutes), injury status, and automatic **Double GW (DGW)** / **Blank GW (BGW)** detection.
-- **Player Deep Dive (`/player <name>`)**: Upcoming GW and 3-GW `xP` projections, next 5 fixtures, xGI/90, ICT index, and a clear verdict (Buy / Hold / Captain / Sell).
-- **Head-to-Head Compare (`/compare <A> vs <B>`)**: Side-by-side comparison of `xP`, 3-GW `xP`, form/PPG, xGI/90, value (`xP/£m`), ownership, nailedness, average FDR, next 3 fixtures, and an overall pick.
-- **Captains & Differentials (`/captain`, `/diff`)**: Top safe captaincy picks, differential captain options, and low-ownership (< 10%) players.
-- **Personal Squad Analysis (`/setteam <ID>`, `/myteam`)**: Tracks injury/BGW alerts, projected points, and tactical summary for your linked FPL team.
-- **Pre-Deadline Squad Support (`/draft <15 players>`, `/cleardraft`, or optional `FPL_COOKIE`)**: Analyze your pending transfers or active Wildcard *before* the GW deadline! Supports accent-insensitive search (`Odegaard`, `Gross`, `Muharemovic`, etc.).
-- **Formation Optimizer (`/formation`)**: Evaluates all legal FPL formations (`3-4-3` to `5-4-1`), picks the optimal Starting XI and bench order, and shows recommended changes compared to last GW.
-- **Transfer Recommendations (`/transfer [FT]`)**: Flags weak/injured/blanking assets and suggests the best replacements within your budget and the 3-players-per-club limit, including 1-transfer vs 2-transfer (hit `-4`) evaluations.
-- **Chip / Power-Up Strategy (`/chips` or `/powerup`)**: Checks which chips are still available on your account and recommends whether to play **Wildcard**, **Free Hit**, **Bench Boost**, **Triple Captain**, or **Hold**.
+## 📚 Documentation
 
-## 🚀 Setup & Running Locally
+- **[Architecture & Design](docs/ARCHITECTURE.md)** — System diagrams, request lifecycles, `xP` prediction model, optimizer algorithms, and security safeguards.
+- **[API Reference](docs/API.md)** — Telegram commands, inline callback payloads, HTTP webhook endpoints, upstream FPL endpoints, and internal JS module APIs.
+- **[Setup & Developer Guide](docs/SETUP.md)** — Full local setup, `.env` reference, obtaining `FPL_COOKIE`, Docker usage, and troubleshooting.
+- **[GCP Deployment Guide](DEPLOY_GCP.md)** — Deploy 24/7 on **Compute Engine (`e2-micro` Always Free)** or **Cloud Run** (serverless webhook).
 
-### 1. Create a Telegram Bot (1 Minute)
-1. Open Telegram and search for **@BotFather**.
-2. Send `/newbot`, choose a name and a username ending in `bot` (e.g., `my_fpl_predictor_bot`).
-3. Copy the **HTTP API Token** provided by @BotFather.
+---
 
-### 2. Configure `.env`
-Copy `.env.example` to `.env`:
-```bash
-cp .env.example .env
-```
-*(On Windows PowerShell: `Copy-Item .env.example .env`)*
+## 🗺️ Architecture Overview
 
-Open `.env` and add your bot token:
-```env
-TELEGRAM_BOT_TOKEN=123456789:ABCDefGhIJKlmNoPQRsTUVwxyZ
+```mermaid
+flowchart LR
+    TG["Telegram User"] <--> Bot["src/bot/ (Commands, Callbacks, Rate Limit)"]
+    Bot --> Service["src/service.js (Memoized GW Context)"]
+    Bot --> Fmt["src/formatters/ (HTML Formatters)"]
+    Service --> Pred["src/predictor.js (xP & 3-GW Model)"]
+    Service --> Opt["src/optimizer/ (Formation, Transfers, Chips)"]
+    Service --> Api["src/fplApi.js (Cache + Dedup + 10s Timeout)"]
+    Service --> Store["src/userStore.js (Atomic users.json)"]
+    Api <--> FPL["Official FPL API"]
 ```
 
-*(Optional)* To read your live pre-deadline squad directly from `/api/my-team/{id}/` without using `/draft`, you can set `FPL_COOKIE` in `.env` using your browser's FPL session cookie.
+*(See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full sequence diagrams and model formulas.)*
 
-### 3. Install & Start
+---
+
+## ✨ Key Features
+
+- **Weekly Player Predictions (`/gw`, `/top [GKP|DEF|MID|FWD]`)**: Expected Points (`xP`) combining xG/xA per 90, clean sheet probability, form, PPG, `ep_next`, FDR (1–5), home/away, nailedness, injury status, and automatic **Double GW (DGW)** / **Blank GW (BGW)** detection.
+- **Player Deep Dive (`/player <name>`)**: Upcoming GW + 3-GW `xP`, next 5 fixtures, `xGI/90`, ICT, and Buy/Hold/Captain/Sell verdict. Supports accent-insensitive search & club hints (`Odegaard`, `Gross`, `Gabriel ARS`).
+- **Head-to-Head Compare (`/compare <A> vs <B>`)**: Side-by-side comparison of `xP`, 3-GW `xP`, form, PPG, `xGI/90`, value (`xP/£m`), ownership, nailedness, avg FDR, and 3-GW schedule.
+- **Captains & Differentials (`/captain`, `/diff`)**: Safe captain picks, differential captains (`< 15%`), and low-ownership gems (`< 10%`).
+- **Pre-Deadline Squad Analysis (`/draft`, `/cleardraft`, or `FPL_COOKIE`)**: Analyze pending transfers or an active Wildcard *before* the GW deadline passes, with automatic post-deadline draft expiration.
+- **Formation Optimizer (`/formation`)**: Evaluates all 7 legal FPL formations (`3-4-3` to `5-4-1`), picks optimal Starting XI + bench order, and diffs against last GW.
+- **Transfer Recommender (`/transfer [FT]`)**: Budget-aware & 3-players-per-club compliant 1-transfer and 2-transfer (including downgrade + upgrade) recommendations, with automatic `0` hit cost when Wildcard/Free Hit is active.
+- **Chip Advisor (`/chips`, `/powerup`)**: Tracks remaining chips and active chips to advise **Wildcard**, **Free Hit**, **Bench Boost**, **Triple Captain**, or **Hold**.
+
+---
+
+## 📋 Telegram Commands Quick Reference
+
+| Command | Description |
+|---|---|
+| `/start`, `/help` | Main menu with interactive inline buttons |
+| `/gw` or `/top [POS]` | Top 10 predicted players (`GKP`, `DEF`, `MID`, `FWD`, or all) |
+| `/player <name>` | Detailed stats & 5-GW schedule (`/player Salah`, `/player Gabriel ARS`) |
+| `/compare <A> vs <B>` | Head-to-head comparison (`/compare Haaland vs Wirtz`) |
+| `/captain` | Top Captain & Differential Captain picks |
+| `/diff` | Differential players (`ownership < 10%`) |
+| `/setteam <ID>` | Link your FPL Team ID |
+| `/draft <15 players>` | Save pre-deadline Wildcard/transfer draft (optional `bank: 1.5`) |
+| `/cleardraft` | Clear draft and revert to FPL API data |
+| `/myteam` | Complete squad summary, alerts, captain, transfer & chip overview |
+| `/formation` | Optimal formation, Starting XI & bench order |
+| `/transfer [FT]` | Buy/sell transfer suggestions (`/transfer 2` for 2 Free Transfers) |
+| `/chips` or `/powerup` | Wildcard, Free Hit, Bench Boost & Triple Captain recommendations |
+| `/refresh` | Clear FPL cache (owner-only when `FPL_OWNER_TELEGRAM_ID` is set) |
+
+---
+
+## 🚀 Quick Start
+
+**Prerequisites:** Node.js `>= 22`, npm `>= 10`, and a Telegram Bot Token from **[@BotFather](https://t.me/BotFather)**.
+
 ```bash
+git clone https://github.com/filzav/fpl-predictor-bot.git
+cd fpl-predictor-bot
 npm install
+
+cp .env.example .env
+# Edit .env and set TELEGRAM_BOT_TOKEN=...
+
 npm start
 ```
 
-### 4. Terminal Preview (Optional, No Telegram Token Needed)
-Test live predictions directly from the Official FPL API in your terminal:
+### Terminal Preview (No Telegram Token Required)
 ```bash
-npm run preview
-```
-Or preview the full analysis for a specific FPL Team ID:
-```bash
-npm run preview -- 123456
+npm run preview            # Live GW predictions & captain picks
+npm run preview -- 123456  # Full team analysis for FPL Team ID 123456
 ```
 
-### 5. Run Unit Tests
+### Quality Checks & Tests
 ```bash
-npm test
+npm run check          # ESLint + TypeScript checkJs + full test suite
+npm run test:coverage  # 35 unit, integration & E2E tests with coverage report
 ```
 
-## 🔍 How to Find Your FPL Team ID
-1. Log in at [fantasy.premierleague.com](https://fantasy.premierleague.com).
-2. Click the **Points** tab.
-3. Look at the URL: `https://fantasy.premierleague.com/entry/123456/event/15` — **`123456`** is your Team ID.
-4. Send `/setteam 123456` to your Telegram bot.
+---
 
-## ☁️ Deploying to GCP
-See [DEPLOY_GCP.md](DEPLOY_GCP.md) for step-by-step instructions to deploy on **Compute Engine (`e2-micro` Always Free)** with PM2 or **Cloud Run** (Docker + Webhook mode).
+## 📁 Project Structure
+
+```text
+fpl-predictor-bot/
+├── src/
+│   ├── index.js                  # Entrypoint (env validation, polling / webhook server)
+│   ├── bot.js                    # Grammy bot factory (createBot)
+│   ├── bot/
+│   │   ├── keyboards.js          # Inline keyboards & BOT_COMMANDS
+│   │   ├── runtime.js            # Rate limiting, user lock, safe HTML replies
+│   │   ├── publicCommands.js     # /start, /gw, /player, /compare, /captain, /diff
+│   │   ├── teamCommands.js       # /setteam, /draft, /myteam, /formation, /transfer, /chips, /refresh
+│   │   └── callbacks.js          # Inline keyboard callback_query router
+│   ├── service.js                # High-level orchestrator & memoized GW context
+│   ├── fplApi.js                 # Official FPL API client (cache, dedup, timeouts, cookie guard)
+│   ├── predictor.js              # Expected Points (xP / 3-GW xP) & accent-insensitive search
+│   ├── optimizer.js              # Barrel re-export for optimizer engines
+│   ├── optimizer/
+│   │   ├── formation.js          # Optimal FPL formation, Starting XI & bench order
+│   │   ├── transfers.js          # 1-move & 2-move (incl. downgrade+upgrade) transfer optimizer
+│   │   └── chips.js              # Wildcard, Free Hit, Bench Boost & Triple Captain advisor
+│   ├── formatters.js             # Barrel re-export for Telegram HTML formatters
+│   ├── formatters/
+│   │   ├── shared.js             # HTML escaping, FDR badges, deadline & source notes
+│   │   ├── playerFormatters.js   # Weekly, player, captain, differential & compare messages
+│   │   └── teamFormatters.js     # MyTeam, formation, transfer & chip messages
+│   ├── userStore.js              # In-memory cached + atomic JSON store (data/users.json)
+│   ├── types.js                  # Shared JSDoc typedefs for static type checking
+│   └── preview.js                # CLI dry-run preview against live FPL API
+├── tests/
+│   ├── helpers/mockFplData.js    # Realistic FPL fixtures & mock fetch factory
+│   ├── fplApi.test.js            # Unit tests — API client, caching, dedup & fallbacks
+│   ├── predictor.test.js         # Unit tests — xP model, DGW/BGW, FDR & search
+│   ├── optimizer.test.js         # Unit tests — formation, transfers & chips
+│   ├── formatters.test.js        # Unit tests — HTML escaping & all formatters
+│   ├── userStore.test.js         # Unit tests — atomic writes & corrupt JSON recovery
+│   ├── service.integration.test.js # Integration tests — full analytics pipeline
+│   └── bot.e2e.test.js           # E2E tests — Telegram updates, callbacks & security guards
+├── docs/
+│   ├── ARCHITECTURE.md
+│   ├── API.md
+│   └── SETUP.md
+├── DEPLOY_GCP.md                 # Compute Engine Always Free & Cloud Run deployment guide
+├── Dockerfile                    # Non-root node:22-alpine production image
+├── eslint.config.js              # ESLint flat config
+└── jsconfig.json                 # TypeScript strict checkJs config
+```
