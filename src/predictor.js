@@ -327,7 +327,7 @@ function predictForGw(player, posInfo, completedGws, playProb, gwFixtures, teamR
       : 0;
 
   // Card penalty per 90 (yellow = -1, red = -3) with Bayesian shrinkage
-  const totalCardPtsSeason = (player.yellow_cards || 0) * 1 + (player.red_cards || 0) * 3;
+  const totalCardPtsSeason = Number(player.yellow_cards || 0) + Number(player.red_cards || 0) * 3;
   const obsCards90 = mins >= 90 ? (totalCardPtsSeason / mins) * 90 : posInfo.priorCards90;
   const shrunkCards90 = shrinkPer90(obsCards90, mins, posInfo.priorCards90, 360);
 
@@ -356,7 +356,7 @@ function predictForGw(player, posInfo, completedGws, playProb, gwFixtures, teamR
     const oppLambda = fx.oppLambda ?? leagueAvgGoals;
 
     // 1) Appearance points: 2 * P(>=60') + 1 * P(1..59')
-    const minPts = 2 * minsModel.p60 + 1 * minsModel.pSub;
+    const minPts = 2 * minsModel.p60 + minsModel.pSub;
 
     // 2) Attacking points with sub-linear match elasticity (prevents overreacting to 1 leaky defence)
     const rawAttackRatio = teamLambda / teamBaselineGoals;
