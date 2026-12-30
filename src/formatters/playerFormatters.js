@@ -79,17 +79,32 @@ export function formatPlayerDetail({ gwInfo, matches }) {
       `• <b>GW${s.gw}</b>  ${fdrBadge(s.avgFdr)} ${esc(s.labels.join(', '))} <i>(${s.count ? `FDR ${s.avgFdr}` : 'BLANK'})</i>${s.count >= 2 ? ' 🔥DGW' : ''}`
   );
 
+  const bd = p.breakdown;
+  const breakdownLine = bd
+    ? `• Model xP: Min <b>${bd.minPts}</b> · Atk <b>${bd.attackPts}</b> · CS/Def <b>${bd.csPts}</b>` +
+      `${bd.defConPts > 0 ? ` · DefCon <b>${bd.defConPts}</b>` : ''}` +
+      ` · Bonus <b>${bd.bonusPts}</b> · Card <b>-${bd.cardPts}</b>`
+    : null;
+  const extraBadges = [
+    p.isPenTaker ? '⚽ Penalti #1' : '',
+    bd && p.positionId <= 2 ? `🧤 CS ${Math.round(bd.csProb * 100)}%` : '',
+    p.defCon90 && p.positionId >= 2 ? `🛡️ DefCon/90: ${p.defCon90}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   const lines = [
     `🔎 <b>${esc(p.fullName)}</b>`,
     `${esc(p.teamName)} · ${p.position} · <b>${p.price}</b> · Own ${p.ownership}%`,
-    `${p.statusEmoji} Status: <b>${esc(p.statusLabel)}</b>${p.news ? `\n<i>${esc(p.news)}</i>` : ''}`,
+    `${p.statusEmoji} Status: <b>${esc(p.statusLabel)}</b>${extraBadges ? ` · ${extraBadges}` : ''}${p.news ? `\n<i>${esc(p.news)}</i>` : ''}`,
     '',
     `<blockquote>🎯 <b>GW${gwInfo.targetGw}: ${p.xP} xP</b>  |  📆 <b>3 GW: ${p.xP3} xP</b>\n🧭 Verdict: <b>${verdict}</b></blockquote>`,
     '',
     '<b>📊 Statistik Utama</b>',
     `• Form: <b>${p.form}</b> · PPG: <b>${p.ppg}</b> · Total: <b>${p.totalPoints} pts</b>`,
     `• xGI/90: <b>${p.xGI90}</b> <i>(xG ${p.xG90}, xA ${p.xA90})</i> · ICT: <b>${p.ictIndex}</b>`,
-    `• Menit: <b>${p.minutes}'</b> · Nailedness: <b>${Math.round(p.nailedness * 100)}%</b>`,
+    `• Menit: <b>${p.minutes}'</b> · xMins: <b>${p.xMins ?? Math.round(p.nailedness * 90)}'</b> <i>(Nailed ${Math.round(p.nailedness * 100)}%)</i>`,
+    ...(breakdownLine ? [breakdownLine] : []),
     '',
     '<b>📅 Jadwal 5 GW ke Depan</b>',
     ...scheduleLines,

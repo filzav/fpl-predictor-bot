@@ -107,22 +107,27 @@ flowchart LR
 
 ---
 
-## 3. Expected Points (`xP`) Prediction Model
+## 3. Expected Points (`xP`) Prediction Model (v2)
 
-Implemented in [src/predictor.js](../src/predictor.js):
+Implemented in [src/predictor.js](../src/predictor.js), [src/predictor/poisson.js](../src/predictor/poisson.js), and [src/predictor/teamStrength.js](../src/predictor/teamStrength.js):
 
-1. **Nailedness (`0.05` – `1.00`)**:
-   - Mid-season: `0.55 * minutesRatio + 0.45 * startsRatio + recentFormBoost`.
-   - Pre-season (`completedGws === 0`): fallback based on ownership percentage.
-2. **Base Fixture Expected Points (neutral FDR 3)**:
-   - Statistical model: `appearancePts + attackingPts(xG90, xA90) + cleanSheetPts(e^-xGC90) + gkSavePts + bonusPerApp - gcPenalty`.
-   - Blended with live FPL signals: `42% statistical + 33% form + 25% PPG`, then `75/25` blended with FPL's own `ep_next`.
-3. **Per-Gameweek Adjustment**:
-   - Multiplied by **Fixture Difficulty Rating (FDR 1–5)** (separate attack & defense curves), **Home/Away factor** (`1.05` Home / `0.96` Away), **minutes damping**, and **availability probability** (`playProb`).
-   - **Blank GW (BGW)**: `0` fixtures → `0 xP`.
-   - **Double GW (DGW)**: `2+` fixtures → sum of all fixture `xP` in that GW.
-4. **3-GW Horizon (`xP3`)**:
-   - Sums predicted `xP` across `targetGw`, `targetGw + 1`, and `targetGw + 2` (capped at GW38), with slight recovery modeling for `doubtful` players in future weeks.
+1. **Venue-Specific Team Strength Model (`teamStrength.js`)**:
+   - Learns Home/Away Attack & Defence ratings from **time-decayed finished fixtures** ($w = e^{-0.05 \cdot \text{age}}$) blended `60/40` with team-level underlying `expected_goals` / `expected_goals_conceded`, shrunk with Empirical Bayes (5-game prior) toward league averages.
+   - Predicts exact match expected goals ($\lambda_{\text{for}}, \lambda_{\text{against}}$) per fixture (dynamically ramping confidence from `45%` early season up to `85%` by GW12+ while keeping FPL FDR as a prior).
+2. **Expected Minutes (`xMins`) Distribution**:
+   - Estimates $P_{\text{start}}$, $P_{60}$ (using average minutes per start `minutes / starts`), $P_{\text{sub}}$ (cameo probability), and `xMins` using exact finished games per team (avoiding skew during live in-progress GWs).
+   - Appearance points: $\text{xMinPts} = 2 \cdot P_{60} + 1 \cdot P_{\text{sub}}$.
+3. **Bayesian-Shrunk Per-90 Rates & Finishing Skill**:
+   - Blends `72% xG90 + 28% goals/90` (and `72% xA90 + 28% assists/90`) and applies **Empirical Bayes shrinkage** ($M_0 = 225$ mins) toward positional priors so 90-minute cameos don't hijack rankings while 1,400+ min stars retain true skill.
+   - Applies **sub-linear match elasticity** (`pow(teamLambda / teamBaseline, 0.65)`, clamped `[0.76, 1.28]`) and stabilizes small-sample penalty/corner takers (`penalties_order === 1`).
+4. **Exact Poisson Clean Sheet, Goals Conceded & Defensive Contributions (`poisson.js`)**:
+   - **Clean Sheet**: $P(\text{CS}) = e^{-\lambda_{\text{against}}}$, gated by $P_{60}$.
+   - **Goals Conceded Penalty (GKP/DEF)**: Exact $\sum_{k=2}^{12} \lfloor k/2 \rfloor \cdot P(\text{Poisson}(\lambda_{\text{against}}) = k) \cdot P_{60}$.
+   - **2025/26+ Defensive Contributions (+2 pts)**: Exact upper-tail Poisson $P(\text{Poisson}(\lambda_{\text{dc}}) \ge T)$ (`T = 10` for DEF, `T = 12` for MID/FWD) scaled by opponent attacking pressure.
+   - **Cards & Bonus**: Subtracts Bayesian-shrunk yellow (`-1`) & red (`-3`) card penalties and estimates bonus with attack/CS synergy.
+5. **Ensemble Calibration & 3-GW Horizon (`xP3`)**:
+   - Blends the Poisson component model (`52%`) with recent FPL `form`/`PPG` (`24%`) and `ep_next` (`24%`) scaled to the matchup, summed over `targetGw .. targetGw + 2` (capped at GW38).
+   - Exposes full `breakdown` (`xMins`, `csProb`, `minPts`, `attackPts`, `csPts`, `defConPts`, `bonusPts`, `cardPts`) in `/player`.
 
 ---
 

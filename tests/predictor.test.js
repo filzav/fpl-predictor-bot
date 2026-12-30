@@ -3,10 +3,17 @@ import assert from 'node:assert/strict';
 import {
   buildAllPredictions,
   buildTeamFixtureMap,
+  buildTeamStrengthModel,
   findPlayersByQuery,
   formatPrice,
   getStatusMeta,
   normalizeName,
+  poissonCleanSheetProb,
+  poissonGoalsConcededPenalty,
+  poissonPmf,
+  poissonTailProb,
+  predictMatchGoals,
+  shrinkPer90,
 } from '../src/predictor.js';
 
 function makeRawElement(overrides) {
@@ -180,4 +187,90 @@ test('normalizeName & findPlayersByQuery handle empty queries and club-only quer
   const ars = findPlayersByQuery(pool, 'ARS');
   assert.equal(ars.length, 2);
   assert.equal(ars[0].webName, 'Saka');
+});
+
+test('Poisson math utilities compute exact CS prob, conceded penalty, and DefCon tail probabilities', () => {
+  // P(X=0 | lambda=1) = e^-1 ≈ 0.3679
+  assert.ok(Math.abs(poissonCleanSheetProb(1) - Math.exp(-1)) < 1e-6);
+  assert.equal(poissonCleanSheetProb(0), 1);
+  assert.ok(Math.abs(poissonPmf(1.5, 2) - ((1.5 ** 2) * Math.exp(-1.5)) / 2) < 1e-6);
+
+  // Conceding 2.5 expected goals incurs much higher penalty than 0.6
+  assert.ok(poissonGoalsConcededPenalty(2.5) > poissonGoalsConcededPenalty(0.6));
+  assert.equal(poissonGoalsConcededPenalty(0), 0);
+
+  // DefCon tail prob: lambda=12 hits threshold=10 far more often than lambda=4
+  assert.ok(poissonTailProb(12, 10) > 0.70);
+  assert.ok(poissonTailProb(4, 10) < 0.02);
+});
+
+test('shrinkPer90 shrinks tiny-sample flukes strongly while preserving proven 1500-min rates', () => {
+  // 90-min fluke with 1.0 xG90 shrinks heavily toward 0.20 prior
+  const fluke = shrinkPer90(1.0, 90, 0.20);
+  // 1500-min proven star with 0.80 xG90 stays close to 0.80
+  const proven = shrinkPer90(0.80, 1500, 0.20);
+  assert.ok(fluke < 0.50);
+  assert.ok(proven > 0.70);
+  assert.ok(proven > fluke);
+});
+
+test('buildTeamStrengthModel & predictMatchGoals learn venue strength from finished fixtures', () => {
+  const teams = [
+    { id: 1, short_name: 'MCI', name: 'Man City' },
+    { id: 2, short_name: 'SOU', name: 'Southampton' },
+  ];
+  // 12 finished matches where MCI scores 3 at home and concedes 0; SOU concedes 3 away
+  const finishedFx = Array.from({ length: 12 }, (_, i) => ({
+    event: i + 1,
+    finished: true,
+    team_h: 1,
+    team_a: 2,
+    team_h_score: 3,
+    team_a_score: 0,
+    team_h_difficulty: 3,
+    team_a_difficulty: 3,
+  }));
+
+  const model = buildTeamStrengthModel(teams, [], finishedFx, 15);
+  const match = predictMatchGoals(model, 1, 2, 3, 3);
+  // Even with identical FDR=3, data-driven model sees MCI(H) >> SOU(A)
+  assert.ok(match.homeLambda > match.awayLambda + 0.8);
+});
+
+test('buildAllPredictions v2 rewards DefCon defenders and penalizes high yellow/red card players', () => {
+  const bootstrap = {
+    events: Array.from({ length: 15 }, (_, i) => ({ id: i + 1, finished: true })),
+    teams: [
+      { id: 1, short_name: 'ARS', name: 'Arsenal' },
+      { id: 2, short_name: 'EVE', name: 'Everton' },
+    ],
+    elements: [
+      makeRawElement({
+        id: 1,
+        web_name: 'DefConHero',
+        team: 1,
+        element_type: 2,
+        defensive_contribution_per_90: 11.5,
+        yellow_cards: 1,
+        red_cards: 0,
+      }),
+      makeRawElement({
+        id: 2,
+        web_name: 'CardMagnet',
+        team: 1,
+        element_type: 2,
+        defensive_contribution_per_90: 3.0,
+        yellow_cards: 10,
+        red_cards: 1,
+      }),
+    ],
+  };
+  const fixtures = [{ event: 16, team_h: 1, team_a: 2, team_h_difficulty: 3, team_a_difficulty: 3 }];
+  const { byId } = buildAllPredictions(bootstrap, fixtures, 16);
+
+  const hero = byId.get(1);
+  const magnet = byId.get(2);
+  assert.ok(hero.breakdown.defConPts > 0.8);
+  assert.ok(magnet.breakdown.cardPts > hero.breakdown.cardPts);
+  assert.ok(hero.xP > magnet.xP);
 });

@@ -12,6 +12,21 @@
  * @property {number} fdr
  * @property {string} label
  * @property {string | null | undefined} kickoffTime
+ * @property {number} [teamLambda]
+ * @property {number} [oppLambda]
+ */
+
+/**
+ * @typedef {Object} ExpectedPointsBreakdown
+ * @property {number} xMins
+ * @property {number} p60
+ * @property {number} csProb
+ * @property {number} minPts
+ * @property {number} attackPts
+ * @property {number} csPts
+ * @property {number} defConPts
+ * @property {number} bonusPts
+ * @property {number} cardPts
  */
 
 /**
@@ -62,6 +77,10 @@
  * @property {number} xP
  * @property {number} xP3
  * @property {number} [valueScore]
+ * @property {number} [defCon90]
+ * @property {number} [xMins]
+ * @property {boolean} [isPenTaker]
+ * @property {ExpectedPointsBreakdown} [breakdown]
  * @property {ScheduleEntry[]} [next5Schedule]
  */
 
